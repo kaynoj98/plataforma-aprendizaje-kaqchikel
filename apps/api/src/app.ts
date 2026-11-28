@@ -2,6 +2,7 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
+import { createAdminAssessmentRouter } from "./modules/assessments/assessment.routes.js";
 
 import { env } from "./config/envSchema.js";
 import { errorHandler } from "./middlewares/error-handler.js";
@@ -49,6 +50,7 @@ app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 app.use(cookieParser());
 
 app.use("/api/v1/health", healthRouter);
+app.use("/api/v1/admin", createAdminAssessmentRouter());
 app.use("/api/v1/enrollments", enrollmentRouter);
 app.use("/api/v1/admin", adminEnrollmentRouter);
 app.use("/api/v1/auth", authRouter);

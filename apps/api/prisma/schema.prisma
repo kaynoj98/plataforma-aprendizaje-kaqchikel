@@ -76,6 +76,9 @@ enum MediaStatus {
 // ======================================================
 
 model User {
+  assessmentAuthors Assessment[]
+  assessmentReviews AssessmentGradeReview[]
+
   id           String        @id @default(uuid()) @db.Uuid
   firstName    String        @map("first_name") @db.VarChar(100)
   lastName     String        @map("last_name") @db.VarChar(100)
@@ -202,6 +205,8 @@ model AuditLog {
 // ======================================================
 
 model Course {
+  assessments Assessment[]
+
   id          String @id @default(uuid()) @db.Uuid
   title       String @db.VarChar(200)
   slug        String @unique @db.VarChar(220)
@@ -243,6 +248,9 @@ model Course {
 // ======================================================
 
 model CourseLevel {
+  assessments Assessment[]
+  @@unique([id,courseId])
+
   id       String @id @default(uuid()) @db.Uuid
   courseId String @map("course_id") @db.Uuid
 
@@ -275,6 +283,9 @@ model CourseLevel {
 // ======================================================
 
 model CourseUnit {
+  assessments Assessment[]
+  @@unique([id,levelId])
+
   id      String @id @default(uuid()) @db.Uuid
   levelId String @map("level_id") @db.Uuid
 
@@ -345,6 +356,9 @@ model Lesson {
 }
 
 model Enrollment {
+  assessmentAttempts AssessmentAttempt[]
+  @@unique([id,courseId])
+
   id         String   @id @default(uuid()) @db.Uuid
   userId     String   @map("user_id") @db.Uuid
   courseId   String   @map("course_id") @db.Uuid
@@ -413,6 +427,8 @@ model LessonContentBlock {
 // ======================================================
 
 model MediaFile {
+  assessmentQuestions AssessmentQuestion[]
+
   id           String @id @default(uuid()) @db.Uuid
   uploadedById String @map("uploaded_by_id") @db.Uuid
 
@@ -760,4 +776,211 @@ model ActivityMatchingSubmission {
   @@unique([attemptId,sequence])
   @@unique([attemptId,termId], where: { correct: true }, map:"matching_completed_pair_key")
   @@map("activity_matching_submissions")
+}
+
+enum AssessmentScope {
+  COURSE
+  LEVEL
+  UNIT
+}
+
+enum AssessmentStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum AssessmentRetention {
+  HIGHEST
+  LATEST
+}
+
+enum AssessmentSolutionPolicy {
+  NEVER
+  AFTER_RELEASE
+}
+
+enum AssessmentAttemptState {
+  OPEN
+  SUBMITTED
+  EXPIRED
+}
+
+model Assessment {
+  id String @id @default(uuid()) @db.Uuid
+  courseId String @db.Uuid @map("course_id")
+  levelId String? @db.Uuid @map("level_id")
+  unitId String? @db.Uuid @map("unit_id")
+  scope AssessmentScope
+  status AssessmentStatus @default(DRAFT)
+  retention AssessmentRetention @default(HIGHEST)
+  revision Int @default(1)
+  authorId String @db.Uuid @map("author_id")
+  publishedVersionId String? @db.Uuid @map("published_version_id")
+  createdAt DateTime @default(now()) @db.Timestamptz(3) @map("created_at")
+  course Course @relation(fields:[courseId],references:[id],onDelete:Restrict)
+  level CourseLevel? @relation(fields:[levelId,courseId],references:[id,courseId],onDelete:Restrict)
+  unit CourseUnit? @relation(fields:[unitId,levelId],references:[id,levelId],onDelete:Restrict)
+  author User @relation(fields:[authorId],references:[id],onDelete:Restrict)
+  publishedVersion AssessmentVersion? @relation("OfficialCurrent",fields:[publishedVersionId,id],references:[id,assessmentId],onDelete:Restrict,onUpdate:NoAction)
+  versions AssessmentVersion[] @relation("OfficialVersions")
+  attempts AssessmentAttempt[]
+  @@unique([id,courseId])
+  @@unique([publishedVersionId,id])
+  @@index([courseId,status])
+  @@index([levelId])
+  @@index([unitId])
+  @@map("assessments")
+}
+model AssessmentVersion {
+  id String @id @default(uuid()) @db.Uuid
+  assessmentId String @db.Uuid @map("assessment_id")
+  number Int
+  title String @db.VarChar(200)
+  instructions String
+  passMark Decimal @default(70) @db.Decimal(5,2) @map("pass_mark")
+  maxAttempts Int @default(2) @map("max_attempts")
+  opensAt DateTime? @db.Timestamptz(3) @map("opens_at")
+  closesAt DateTime? @db.Timestamptz(3) @map("closes_at")
+  solutionPolicy AssessmentSolutionPolicy @default(NEVER) @map("solution_policy")
+  releaseAt DateTime? @db.Timestamptz(3) @map("release_at")
+  algorithm String @db.VarChar(64)
+  sealedAt DateTime? @db.Timestamptz(3) @map("sealed_at")
+  assessment Assessment @relation("OfficialVersions",fields:[assessmentId],references:[id],onDelete:Restrict)
+  currentFor Assessment? @relation("OfficialCurrent")
+  questions AssessmentQuestion[]
+  attempts AssessmentAttempt[]
+  @@unique([assessmentId,number])
+  @@unique([assessmentId],where:{sealedAt:null},map:"official_one_draft")
+  @@unique([id,assessmentId])
+  @@map("assessment_versions")
+}
+model AssessmentQuestion {
+  id String @id @default(uuid()) @db.Uuid
+  versionId String @db.Uuid @map("version_id")
+  type ActivityType
+  position Int
+  prompt String
+  weight Decimal @db.Decimal(9,4)
+  rubric Json @db.JsonB
+  // Manifiesto v1 estricto original/derived; CHECK official_manifest_shape y verificación de bytes en Express.
+  mediaSnapshot Json? @db.JsonB @map("media_snapshot")
+  feedback String
+  mediaId String? @db.Uuid @map("media_id")
+  version AssessmentVersion @relation(fields:[versionId],references:[id],onDelete:Restrict)
+  media MediaFile? @relation(fields:[mediaId],references:[id],onDelete:Restrict)
+  options AssessmentOption[]
+  pairs AssessmentMatchingPair[]
+  responses AssessmentResponse[]
+  results AssessmentItemResult[]
+  @@unique([versionId,position])
+  @@unique([id,versionId])
+  @@index([mediaId])
+  @@map("assessment_questions")
+}
+model AssessmentOption {
+  id String @id @default(uuid()) @db.Uuid
+  questionId String @db.Uuid @map("question_id")
+  position Int
+  label String
+  question AssessmentQuestion @relation(fields:[questionId],references:[id],onDelete:Restrict)
+  @@unique([questionId,position])
+  @@map("assessment_options")
+}
+model AssessmentMatchingPair {
+  id String @id @default(uuid()) @db.Uuid
+  questionId String @db.Uuid @map("question_id")
+  position Int
+  term String
+  translation String
+  variant String?
+  question AssessmentQuestion @relation(fields:[questionId],references:[id],onDelete:Restrict)
+  @@unique([questionId,position])
+  @@map("assessment_matching_pairs")
+}
+model AssessmentAttempt {
+  id String @id @default(uuid()) @db.Uuid
+  assessmentId String @db.Uuid @map("assessment_id")
+  versionId String @db.Uuid @map("version_id")
+  enrollmentId String @db.Uuid @map("enrollment_id")
+  courseId String @db.Uuid @map("course_id")
+  number Int
+  requestId String @db.Uuid @map("request_id")
+  revision Int @default(1)
+  state AssessmentAttemptState @default(OPEN)
+  startedAt DateTime @default(now()) @db.Timestamptz(3) @map("started_at")
+  expiresAt DateTime? @db.Timestamptz(3) @map("expires_at")
+  enrollment Enrollment @relation(fields:[enrollmentId,courseId],references:[id,courseId],onDelete:Restrict)
+  assessment Assessment @relation(fields:[assessmentId,courseId],references:[id,courseId],onDelete:Restrict)
+  version AssessmentVersion @relation(fields:[versionId,assessmentId],references:[id,assessmentId],onDelete:Restrict)
+  responses AssessmentResponse[]
+  submission AssessmentSubmission?
+  @@unique([id,versionId])
+  @@unique([enrollmentId,assessmentId,number])
+  @@unique([enrollmentId,requestId])
+  @@unique([enrollmentId,assessmentId],where:{state:"OPEN"},map:"official_one_open")
+  @@index([assessmentId,state])
+  @@map("assessment_attempts")
+}
+model AssessmentResponse {
+  attemptId String @db.Uuid @map("attempt_id")
+  questionId String @db.Uuid @map("question_id")
+  versionId String @db.Uuid @map("version_id")
+  payload Json @db.JsonB
+  updatedAt DateTime @updatedAt @db.Timestamptz(3) @map("updated_at")
+  attempt AssessmentAttempt @relation(fields:[attemptId,versionId],references:[id,versionId],onDelete:Restrict)
+  question AssessmentQuestion @relation(fields:[questionId,versionId],references:[id,versionId],onDelete:Restrict)
+  @@id([attemptId,questionId])
+  @@map("assessment_responses")
+}
+model AssessmentSubmission {
+  attemptId String @id @db.Uuid @map("attempt_id")
+  versionId String @db.Uuid @map("version_id")
+  requestId String @db.Uuid @map("request_id")
+  requestHash String @db.Char(64) @map("request_hash")
+  earned Decimal @db.Decimal(16,4)
+  possible Decimal @db.Decimal(16,4)
+  originalScore Decimal @db.Decimal(24,18) @map("original_score")
+  passMark Decimal @db.Decimal(5,2) @map("pass_mark")
+  passed Boolean
+  algorithm String @db.VarChar(64)
+  retention AssessmentRetention
+  submittedAt DateTime @default(now()) @db.Timestamptz(3) @map("submitted_at")
+  attempt AssessmentAttempt @relation(fields:[attemptId,versionId],references:[id,versionId],onDelete:Restrict)
+  items AssessmentItemResult[]
+  reviews AssessmentGradeReview[]
+  @@unique([attemptId,versionId])
+  @@index([submittedAt])
+  @@map("assessment_submissions")
+}
+model AssessmentItemResult {
+  attemptId String @db.Uuid @map("attempt_id")
+  versionId String @db.Uuid @map("version_id")
+  questionId String @db.Uuid @map("question_id")
+  finalAnswer Json? @db.JsonB @map("final_answer")
+  earned Decimal @db.Decimal(9,4)
+  possible Decimal @db.Decimal(9,4)
+  submission AssessmentSubmission @relation(fields:[attemptId,versionId],references:[attemptId,versionId],onDelete:Restrict)
+  question AssessmentQuestion @relation(fields:[questionId,versionId],references:[id,versionId],onDelete:Restrict)
+  @@id([attemptId,questionId])
+  @@map("assessment_item_results")
+}
+model AssessmentGradeReview {
+  id String @id @default(uuid()) @db.Uuid
+  attemptId String @db.Uuid @map("attempt_id")
+  number Int
+  requestId String @db.Uuid @map("request_id")
+  authorId String @db.Uuid @map("author_id")
+  reason String
+  previousScore Decimal @db.Decimal(24,18) @map("previous_score")
+  revisedScore Decimal @db.Decimal(5,2) @map("revised_score")
+  previousPassed Boolean @map("previous_passed")
+  revisedPassed Boolean @map("revised_passed")
+  createdAt DateTime @default(now()) @db.Timestamptz(3) @map("created_at")
+  submission AssessmentSubmission @relation(fields:[attemptId],references:[attemptId],onDelete:Restrict)
+  author User @relation(fields:[authorId],references:[id],onDelete:Restrict)
+  @@unique([attemptId,number])
+  @@unique([attemptId,requestId])
+  @@index([authorId])
+  @@map("assessment_grade_reviews")
 }

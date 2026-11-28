@@ -1,0 +1,31 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "noEmit": true
+  },
+  "include": [
+    "src/**/*.ts",
+    "tests/official-support/**/*.ts",
+    "tests/official-http/**/*.ts",
+    "tests/official-isolation.test.ts",
+    "vitest.official.config.ts",
+    "tests/assessments.admin.test.ts",
+    "tests/official-auth/**/*.ts",
+    "tests/official-auth.test.ts",
+    "vitest.official-auth.config.ts",
+    "tests/assessments.create.test.ts",
+    "tests/assessments.draft.test.ts",
+    "tests/official-create/**/*.ts",
+    "tests/official-create.test.ts",
+    "vitest.official-create.config.ts",
+    "vitest.official-draft.config.ts",
+    "tests/official-draft/**/*.ts",
+    "tests/official-draft.test.ts",
+    "tests/official-draft-repair.test.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist"
+  ]
+}

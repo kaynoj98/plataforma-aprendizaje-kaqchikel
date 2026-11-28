@@ -17,7 +17,20 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio",
-    "db:seed": "prisma db seed"
+    "db:seed": "prisma db seed",
+    "typecheck:official-tests": "tsc -p tsconfig.official-tests.json",
+    "test:official:unit": "vitest run tests/official-isolation.test.ts",
+    "test:official:http": "vitest run --config vitest.official.config.ts",
+    "test:official:mock": "vitest run tests/assessments.admin.test.ts tests/official-isolation.test.ts",
+    "test:official:admin-read": "vitest run --config vitest.official.config.ts tests/official-http/admin-read.http.ts --reporter=verbose",
+    "test:official:auth": "vitest run --config vitest.official-auth.config.ts --reporter=verbose",
+    "test:official:auth-unit": "vitest run tests/official-auth.test.ts",
+    "test:official:create": "vitest run tests/assessments.create.test.ts tests/assessments.admin.test.ts tests/official-isolation.test.ts",
+    "test:official:create-unit": "vitest run tests/official-create.test.ts",
+    "test:official:draft": "vitest run tests/assessments.draft.test.ts tests/assessments.create.test.ts tests/assessments.admin.test.ts tests/official-isolation.test.ts",
+    "test:official:create-real": "vitest run --config vitest.official-create.config.ts --reporter=verbose",
+    "test:official:draft-unit": "vitest run tests/official-draft.test.ts tests/official-draft-repair.test.ts",
+    "test:official:draft-real": "vitest run --config vitest.official-draft.config.ts --reporter=verbose"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1136.0",
