@@ -6,6 +6,10 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { AuthContext } from "../../src/modules/auth/auth.types.js";
 import { AppError } from "../../src/errors/app-error.js";
 import { isDeepStrictEqual } from "node:util";
+import {
+  validateStoredPublication,
+  type PublicationCandidate,
+} from "../../src/modules/assessments/assessment.publish-validation.js";
 
 // Only session validation is simulated. No auth repository, login, session creation/revocation.
 vi.mock("../../src/modules/auth/auth.service.js", () => ({
@@ -55,6 +59,8 @@ const listPath = (id = courseId) => `/api/v1/admin/courses/${id}/assessments`;
 const detailPath = (id: string) => `/api/v1/admin/assessments/${id}`;
 const editorPath = (id: string) => `${detailPath(id)}/editor`;
 const previewPath = (id: string) => `${detailPath(id)}/preview`;
+const validationPath = (id: string) =>
+  `/api/v1/admin/assessments/${id}/validation`;
 
 let server: Server | undefined;
 let disabledServer: Server | undefined;
@@ -65,6 +71,7 @@ let originalFlag: string | undefined;
 
 async function readOnly<T>(
   read: (tx: Prisma.TransactionClient) => Promise<T>,
+  isolationLevel: "ReadCommitted" | "RepeatableRead" = "ReadCommitted",
 ): Promise<T> {
   try {
     return await prisma.$transaction(
@@ -87,7 +94,7 @@ async function readOnly<T>(
         ).toBe(true);
         return read(tx);
       },
-      { isolationLevel: "ReadCommitted", timeout: 10000 },
+      { isolationLevel, timeout: 10000 },
     );
   } catch {
     throw new Error("A2_READ_PREFLIGHT_OR_FIXTURE_CHECK_FAILED");
@@ -193,7 +200,7 @@ beforeAll(async () => {
     // App contains other routes; none are reachable through this test server.
     if (
       req.method !== "GET" ||
-      !/^\/api\/v1\/admin\/(courses\/[^/]+\/assessments|assessments\/[^/]+(?:\/(?:editor|preview))?)$/.test(
+      !/^\/api\/v1\/admin\/(courses\/[^/]+\/assessments|assessments\/[^/]+(?:\/(?:editor|preview|validation))?)$/.test(
         req.path,
       )
     ) {
@@ -258,6 +265,7 @@ it("ADMIN reads real detail, current draft and sealed version history", async ()
       value.id === assessmentId &&
       value.courseId === courseId,
   ).toBe(true);
+
   const expected = await readOnly(async (tx) => ({
     draft: await tx.assessmentVersion.findFirst({
       where: { assessmentId, sealedAt: null },
@@ -590,5 +598,319 @@ it.runIf(Boolean(process.env.OFFICIAL_C1_EDITOR_ASSESSMENT_ID))(
     const after = await editorSnapshot();
 
     expect(isDeepStrictEqual(before, after)).toBe(true);
+  },
+);
+
+async function publicationSnapshot(id: string, runId: string) {
+  return readOnly(async (tx) => {
+    const parent = await tx.assessment.findUniqueOrThrow({
+      where: { id },
+
+      select: {
+        id: true,
+        courseId: true,
+        levelId: true,
+        unitId: true,
+        scope: true,
+        status: true,
+        retention: true,
+        revision: true,
+        publishedVersionId: true,
+      },
+    });
+
+    const course = await tx.course.findUnique({
+      where: {
+        id: parent.courseId,
+      },
+
+      select: {
+        slug: true,
+      },
+    });
+
+    // Confirm that this is a retained B3 synthetic fixture.
+
+    expect(course?.slug === `official-b3-${runId}`).toBe(true);
+
+    const level = parent.levelId
+      ? await tx.courseLevel.findUnique({
+          where: {
+            id: parent.levelId,
+          },
+
+          select: {
+            courseId: true,
+          },
+        })
+      : null;
+
+    const unit = parent.unitId
+      ? await tx.courseUnit.findUnique({
+          where: {
+            id: parent.unitId,
+          },
+
+          select: {
+            levelId: true,
+          },
+        })
+      : null;
+
+    const versions = await tx.assessmentVersion.findMany({
+      where: {
+        assessmentId: id,
+      },
+
+      orderBy: [{ number: "asc" }, { id: "asc" }],
+
+      include: {
+        questions: {
+          orderBy: [{ position: "asc" }, { id: "asc" }],
+
+          include: {
+            options: {
+              orderBy: [{ position: "asc" }, { id: "asc" }],
+            },
+
+            _count: {
+              select: {
+                pairs: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const attemptCounts = [];
+
+    for (const version of versions) {
+      const count = await tx.assessmentAttempt.count({
+        where: {
+          versionId: version.id,
+        },
+      });
+
+      attemptCounts.push({
+        versionId: version.id,
+        count,
+      });
+    }
+
+    const auditCount = await tx.auditLog.count({
+      where: {
+        entityType: "Assessment",
+        entityId: id,
+      },
+    });
+
+    return {
+      parent,
+      level,
+      unit,
+      versions,
+      attemptCounts,
+      auditCount,
+    };
+  }, "RepeatableRead");
+}
+
+it.runIf(process.env.OFFICIAL_C2_VALIDATION_ENABLED === "true")(
+  "C2 validation reads retained B3 drafts without changes",
+  async () => {
+    const fixtures = [
+      {
+        assessmentId: "86447289-028d-4d22-8072-211089e186ab",
+
+        runId: "22ac5648-a880-44a4-9ddd-52c3f1363833",
+
+        emptyDraft: false,
+      },
+
+      {
+        assessmentId: "41aa5eec-8493-44bf-8877-9483006ef689",
+
+        runId: "3b61a3ce-30b7-4354-9af5-7b4a5b4f1ba4",
+
+        emptyDraft: true,
+      },
+    ];
+
+    for (const fixture of fixtures) {
+      const before = await publicationSnapshot(
+        fixture.assessmentId,
+        fixture.runId,
+      );
+
+      try {
+        const parent = before.parent;
+
+        const drafts = before.versions.filter(
+          (version) => version.sealedAt === null,
+        );
+
+        expect(drafts.length === 1).toBe(true);
+
+        if (fixture.emptyDraft) {
+          expect(parent.status === "PUBLISHED").toBe(true);
+
+          expect(drafts[0]!.questions.length === 0).toBe(true);
+        } else {
+          expect(drafts[0]!.questions.length > 0).toBe(true);
+        }
+
+        const candidate: PublicationCandidate = {
+          id: parent.id,
+          courseId: parent.courseId,
+          levelId: parent.levelId,
+          unitId: parent.unitId,
+
+          scope: parent.scope,
+          status: parent.status,
+          retention: parent.retention,
+          revision: parent.revision,
+
+          drafts: drafts.map((version) => ({
+            id: version.id,
+            sealedAt: version.sealedAt,
+            algorithm: version.algorithm,
+
+            title: version.title,
+            instructions: version.instructions,
+
+            passMark: version.passMark.toString(),
+            maxAttempts: version.maxAttempts,
+
+            opensAt: version.opensAt,
+            closesAt: version.closesAt,
+            releaseAt: version.releaseAt,
+            solutionPolicy: version.solutionPolicy,
+
+            attemptCount: before.attemptCounts.find(
+              (item) => item.versionId === version.id,
+            )!.count,
+
+            questions: version.questions.map((question) => ({
+              id: question.id,
+              type: question.type,
+              position: question.position,
+              prompt: question.prompt,
+              feedback: question.feedback,
+
+              weight: question.weight.toString(),
+              rubric: question.rubric,
+
+              mediaId: question.mediaId,
+              mediaSnapshot: question.mediaSnapshot,
+              pairCount: question._count.pairs,
+
+              options: question.options.map((option) => ({
+                id: option.id,
+                position: option.position,
+                label: option.label,
+              })),
+            })),
+          })),
+        };
+
+        const published = before.versions.find(
+          (version) => version.id === parent.publishedVersionId,
+        );
+
+        const hierarchyMatches =
+          before.level !== null &&
+          before.unit !== null &&
+          before.level.courseId === parent.courseId &&
+          before.unit.levelId === parent.levelId;
+
+        const publishedVersionMatches =
+          parent.status === "DRAFT"
+            ? parent.publishedVersionId === null
+            : parent.status === "PUBLISHED"
+              ? published !== undefined && published.sealedAt !== null
+              : true;
+
+        const expected = validateStoredPublication(candidate, {
+          hierarchyMatches,
+          publishedVersionMatches,
+        });
+
+        // Independent negative fixture expectation.
+
+        if (fixture.emptyDraft) {
+          expect(expected.valid).toBe(false);
+
+          expect(expected.issues).toContainEqual(
+            expect.objectContaining({
+              code: "QUESTION_COUNT_INVALID",
+              path: "questions",
+            }),
+          );
+        }
+
+        const response = await get(validationPath(fixture.assessmentId)).expect(
+          200,
+        );
+
+        const expectedResponse = {
+          success: true,
+
+          data: {
+            assessmentId: parent.id,
+            revision: parent.revision,
+
+            draftVersionId: drafts[0]!.id,
+
+            valid: expected.valid,
+            issues: expected.issues,
+          },
+        };
+
+        expect(isDeepStrictEqual(response.body, expectedResponse)).toBe(true);
+
+        expect(response.headers["cache-control"]).toBe("private, no-store");
+
+        noPrivateKeys(response.body);
+
+        // Only disclose non-sensitive test results.
+
+        console.info(
+          fixture.emptyDraft ? "C2 empty B3 draft:" : "C2 retained B3 draft:",
+          expected.valid ? "VALID" : "INVALID",
+          "issues:",
+          expected.issues.length,
+        );
+      } finally {
+        const after = await publicationSnapshot(
+          fixture.assessmentId,
+          fixture.runId,
+        );
+
+        expect(isDeepStrictEqual(before, after)).toBe(true);
+      }
+    }
+
+    // Real HTTP middleware and route restrictions.
+
+    const path = validationPath(fixtures[0]!.assessmentId);
+
+    await get(path, null).expect(401);
+
+    await get(path, "a2-user").expect(403);
+
+    await get(path, "a2-teacher").expect(403);
+
+    await get(validationPath("invalid")).expect(400);
+
+    await get(validationPath(missingId)).expect(404);
+
+    await get(path + "?includeRubric=true").expect(400);
+
+    if (!disabledServer) {
+      throw new Error("A2_SERVER_NOT_READY");
+    }
+
+    await request(disabledServer).get(path).expect(404);
   },
 );

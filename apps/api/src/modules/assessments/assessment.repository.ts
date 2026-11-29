@@ -7,6 +7,10 @@ import type {
   AssessmentListQuery,
   CreateAssessmentInput,
 } from "./assessment.schemas.js";
+import type {
+  PublicationCandidate,
+  PublicationIntegrity,
+} from "./assessment.publish-validation.js";
 
 const versionSummary = {
   id: true,
@@ -88,6 +92,52 @@ const previewVersionSelect = {
   },
 } satisfies Prisma.AssessmentVersionSelect;
 
+const publicationVersionSelect = {
+  id: true,
+  sealedAt: true,
+  algorithm: true,
+  title: true,
+  instructions: true,
+  passMark: true,
+  maxAttempts: true,
+  opensAt: true,
+  closesAt: true,
+  releaseAt: true,
+  solutionPolicy: true,
+
+  questions: {
+    orderBy: [{ position: "asc" }, { id: "asc" }],
+
+    select: {
+      id: true,
+      type: true,
+      position: true,
+      prompt: true,
+      feedback: true,
+      weight: true,
+      rubric: true,
+      mediaId: true,
+      mediaSnapshot: true,
+
+      options: {
+        orderBy: [{ position: "asc" }, { id: "asc" }],
+
+        select: {
+          id: true,
+          position: true,
+          label: true,
+        },
+      },
+
+      _count: {
+        select: {
+          pairs: true,
+        },
+      },
+    },
+  },
+} satisfies Prisma.AssessmentVersionSelect;
+
 // No content, rubrics, answers, authors, manifests or storage keys in these DTOs.
 export const assessmentListSelect = {
   id: true,
@@ -117,6 +167,180 @@ async function readOnly<T>(
       isolationLevel,
     },
   );
+}
+
+export async function readPublicationCandidate(
+  tx: Prisma.TransactionClient,
+  id: string,
+): Promise<{
+  candidate: PublicationCandidate;
+  integrity: PublicationIntegrity;
+} | null> {
+  const assessment = await tx.assessment.findUnique({
+    where: { id },
+
+    select: {
+      id: true,
+      courseId: true,
+      levelId: true,
+      unitId: true,
+
+      scope: true,
+      status: true,
+      retention: true,
+      revision: true,
+
+      publishedVersionId: true,
+
+      publishedVersion: {
+        select: {
+          id: true,
+          assessmentId: true,
+          sealedAt: true,
+        },
+      },
+
+      versions: {
+        where: {
+          sealedAt: null,
+        },
+
+        orderBy: [{ number: "desc" }, { id: "asc" }],
+
+        take: 2,
+
+        select: publicationVersionSelect,
+      },
+    },
+  });
+
+  if (!assessment) {
+    return null;
+  }
+
+  // Academic hierarchy verification.
+
+  const level = assessment.levelId
+    ? await tx.courseLevel.findUnique({
+        where: {
+          id: assessment.levelId,
+        },
+        select: {
+          courseId: true,
+        },
+      })
+    : null;
+
+  const unit = assessment.unitId
+    ? await tx.courseUnit.findUnique({
+        where: {
+          id: assessment.unitId,
+        },
+        select: {
+          levelId: true,
+        },
+      })
+    : null;
+
+  const hierarchyMatches =
+    level !== null &&
+    unit !== null &&
+    level.courseId === assessment.courseId &&
+    unit.levelId === assessment.levelId;
+
+  // Published version consistency.
+
+  let publishedVersionMatches = true;
+
+  if (assessment.status === "DRAFT") {
+    publishedVersionMatches =
+      assessment.publishedVersionId === null &&
+      assessment.publishedVersion === null;
+  }
+
+  if (assessment.status === "PUBLISHED") {
+    const published = assessment.publishedVersion;
+
+    publishedVersionMatches =
+      published !== null &&
+      published.id === assessment.publishedVersionId &&
+      published.assessmentId === assessment.id &&
+      published.sealedAt !== null;
+  }
+
+  // Map stored drafts to the academic validation model.
+
+  const drafts: PublicationCandidate["drafts"] = [];
+
+  for (const version of assessment.versions) {
+    const attemptCount = await tx.assessmentAttempt.count({
+      where: {
+        versionId: version.id,
+      },
+    });
+
+    drafts.push({
+      id: version.id,
+      sealedAt: version.sealedAt,
+      algorithm: version.algorithm,
+
+      title: version.title,
+      instructions: version.instructions,
+
+      passMark: version.passMark.toString(),
+      maxAttempts: version.maxAttempts,
+
+      opensAt: version.opensAt,
+      closesAt: version.closesAt,
+      releaseAt: version.releaseAt,
+      solutionPolicy: version.solutionPolicy,
+
+      attemptCount,
+
+      questions: version.questions.map((question) => ({
+        id: question.id,
+        type: question.type,
+        position: question.position,
+        prompt: question.prompt,
+        feedback: question.feedback,
+
+        weight: question.weight.toString(),
+        rubric: question.rubric,
+
+        mediaId: question.mediaId,
+        mediaSnapshot: question.mediaSnapshot,
+
+        pairCount: question._count.pairs,
+
+        options: question.options.map((option) => ({
+          id: option.id,
+          position: option.position,
+          label: option.label,
+        })),
+      })),
+    });
+  }
+
+  return {
+    candidate: {
+      id: assessment.id,
+      courseId: assessment.courseId,
+      levelId: assessment.levelId,
+      unitId: assessment.unitId,
+
+      scope: assessment.scope,
+      status: assessment.status,
+      retention: assessment.retention,
+      revision: assessment.revision,
+
+      drafts,
+    },
+
+    integrity: {
+      hierarchyMatches,
+      publishedVersionMatches,
+    },
+  };
 }
 
 export const assessmentRepository = {
@@ -191,6 +415,10 @@ export const assessmentRepository = {
         },
       });
     }, "RepeatableRead");
+  },
+
+  validation(id: string) {
+    return readOnly((tx) => readPublicationCandidate(tx, id), "RepeatableRead");
   },
 
   create(courseId: string, actorId: string, input: CreateAssessmentInput) {

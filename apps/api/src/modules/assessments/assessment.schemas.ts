@@ -15,6 +15,7 @@ export const assessmentListQuerySchema = z
 export const assessmentDetailQuerySchema = z.object(pagination).strict();
 export const assessmentEditorQuerySchema = z.object({}).strict();
 export const assessmentPreviewQuerySchema = assessmentEditorQuerySchema;
+export const assessmentValidationQuerySchema = assessmentEditorQuerySchema;
 export type AssessmentListQuery = z.infer<typeof assessmentListQuerySchema>;
 export type AssessmentDetailQuery = z.infer<typeof assessmentDetailQuerySchema>;
 

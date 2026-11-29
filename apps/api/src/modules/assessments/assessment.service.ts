@@ -6,6 +6,7 @@ import type {
   AssessmentListQuery,
   CreateAssessmentInput,
 } from "./assessment.schemas.js";
+import { validateStoredPublication } from "./assessment.publish-validation.js";
 
 function pagination(totalItems: number, query: AssessmentDetailQuery) {
   return {
@@ -132,6 +133,35 @@ export const assessmentService = {
             })),
           })),
         },
+      };
+    });
+  },
+
+  validation(id: string) {
+    return safely(async () => {
+      const result = await assessmentRepository.validation(id);
+
+      if (!result) {
+        throw new AppError(
+          404,
+          "ASSESSMENT_NOT_FOUND",
+          "La evaluación no existe.",
+        );
+      }
+
+      const { candidate, integrity } = result;
+
+      const validation = validateStoredPublication(candidate, integrity);
+
+      return {
+        assessmentId: candidate.id,
+        revision: candidate.revision,
+
+        draftVersionId:
+          candidate.drafts.length === 1 ? candidate.drafts[0]!.id : null,
+
+        valid: validation.valid,
+        issues: validation.issues,
       };
     });
   },

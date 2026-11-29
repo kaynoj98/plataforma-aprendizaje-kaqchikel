@@ -77,3 +77,16 @@ export const getAssessmentPreview: RequestHandler = async (req, res) => {
     data: result,
   });
 };
+
+export const getAssessmentValidation: RequestHandler = async (req, res) => {
+  const { id } = req.validatedParams as {
+    id: string;
+  };
+
+  const result = await assessmentService.validation(id);
+
+  res.status(200).json({
+    success: true,
+    data: result,
+  });
+};

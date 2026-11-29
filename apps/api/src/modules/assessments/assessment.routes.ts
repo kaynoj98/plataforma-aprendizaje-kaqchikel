@@ -14,6 +14,7 @@ import {
   getAssessmentPreview,
   listAssessments,
   replaceAssessmentDraft,
+  getAssessmentValidation,
 } from "./assessment.controller.js";
 import { editDraftSchema } from "./assessment.draft-schema.js";
 import {
@@ -24,6 +25,7 @@ import {
   assessmentListQuerySchema,
   courseIdParamsSchema,
   createAssessmentSchema,
+  assessmentValidationQuerySchema,
 } from "./assessment.schemas.js";
 
 export function createAdminAssessmentRouter(
@@ -61,6 +63,15 @@ export function createAdminAssessmentRouter(
     validateParams(assessmentIdParamsSchema),
     validateQuery(assessmentPreviewQuerySchema),
     getAssessmentPreview,
+  );
+  router.get(
+    "/assessments/:id/validation",
+    privateResponse,
+    authenticate,
+    authorize(Role.ADMIN),
+    validateParams(assessmentIdParamsSchema),
+    validateQuery(assessmentValidationQuerySchema),
+    getAssessmentValidation,
   );
   router.get(
     "/assessments/:id",

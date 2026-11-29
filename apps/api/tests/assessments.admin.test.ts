@@ -15,6 +15,9 @@ const mocks = vi.hoisted(() => ({
   versionCount: vi.fn(),
   execute: vi.fn(),
   transaction: vi.fn(),
+  publicationLevel: vi.fn(),
+  publicationUnit: vi.fn(),
+  publicationAttempts: vi.fn(),
 }));
 vi.mock("../src/modules/auth/auth.service.js", () => ({
   authService: { validateSession: mocks.session },
@@ -111,6 +114,17 @@ beforeEach(() => {
       assessmentVersion: {
         findMany: mocks.versions,
         count: mocks.versionCount,
+      },
+      courseLevel: {
+        findUnique: mocks.publicationLevel,
+      },
+
+      courseUnit: {
+        findUnique: mocks.publicationUnit,
+      },
+
+      assessmentAttempt: {
+        count: mocks.publicationAttempts,
       },
     }),
   );
@@ -908,6 +922,545 @@ describe("official ADMIN assessment preview", () => {
 
     expect(JSON.stringify(response.body)).not.toContain(
       "private-preview-database-information",
+    );
+  });
+});
+
+const publicationValidationPath = `/api/v1/admin/assessments/${assessmentId}/validation`;
+
+const publicationIds = {
+  level: "44444444-4444-4444-8444-444444444444",
+  unit: "55555555-5555-4555-8555-555555555555",
+  version: "66666666-6666-4666-8666-666666666666",
+  question: "77777777-7777-4777-8777-777777777777",
+  optionA: "88888888-8888-4888-8888-888888888888",
+  optionB: "99999999-9999-4999-8999-999999999999",
+  published: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+};
+
+function publicationRow() {
+  return {
+    id: assessmentId,
+    courseId,
+
+    levelId: publicationIds.level,
+    unitId: publicationIds.unit,
+
+    scope: "UNIT",
+    status: "DRAFT",
+    revision: 3,
+    retention: "HIGHEST",
+
+    publishedVersionId: null,
+    publishedVersion: null,
+
+    versions: [
+      {
+        id: publicationIds.version,
+        sealedAt: null,
+        algorithm: "official-v1",
+
+        title: "Evaluación de Kaqchikel",
+        instructions: "Selecciona la respuesta correcta.",
+
+        passMark: {
+          toString: () => "70",
+        },
+
+        maxAttempts: 2,
+
+        opensAt: null,
+        closesAt: null,
+        releaseAt: null,
+        solutionPolicy: "NEVER",
+
+        questions: [
+          {
+            id: publicationIds.question,
+            type: "MULTIPLE_CHOICE",
+            position: 0,
+            prompt: "¿Qué significa Matyox?",
+            feedback: "PRIVATE_CORRECTION_FEEDBACK",
+
+            weight: {
+              toString: () => "1.2345",
+            },
+
+            rubric: {
+              correctOptionKey: publicationIds.optionA,
+            },
+
+            mediaId: null,
+            mediaSnapshot: null,
+
+            _count: {
+              pairs: 0,
+            },
+
+            options: [
+              {
+                id: publicationIds.optionA,
+                position: 0,
+                label: "Gracias",
+              },
+              {
+                id: publicationIds.optionB,
+                position: 1,
+                label: "Buenos días",
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+describe("official ADMIN publication validation endpoint", () => {
+  beforeEach(() => {
+    mocks.detail.mockResolvedValue(publicationRow());
+
+    mocks.publicationLevel.mockResolvedValue({
+      courseId,
+    });
+
+    mocks.publicationUnit.mockResolvedValue({
+      levelId: publicationIds.level,
+    });
+
+    mocks.publicationAttempts.mockResolvedValue(0);
+  });
+
+  function validationGet() {
+    return adminGet(publicationValidationPath);
+  }
+
+  function expectValidationIssue(
+    body: {
+      success: boolean;
+      data: {
+        valid: boolean;
+        issues: unknown[];
+      };
+    },
+    code: string,
+    path: string,
+  ) {
+    expect(body.success).toBe(true);
+    expect(body.data.valid).toBe(false);
+
+    expect(body.data.issues).toContainEqual(
+      expect.objectContaining({
+        code,
+        path,
+      }),
+    );
+  }
+
+  it("returns a valid publication diagnosis", async () => {
+    const response = await validationGet().expect(200);
+
+    expect(response.body).toEqual({
+      success: true,
+      data: {
+        assessmentId,
+        revision: 3,
+        draftVersionId: publicationIds.version,
+        valid: true,
+        issues: [],
+      },
+    });
+
+    expect(response.headers["cache-control"]).toBe("private, no-store");
+
+    const serialized = JSON.stringify(response.body);
+
+    for (const privateValue of [
+      "rubric",
+      "correctOptionKey",
+      "PRIVATE_CORRECTION_FEEDBACK",
+      "questions",
+      "options",
+      "weight",
+      publicationIds.optionA,
+    ]) {
+      expect(serialized).not.toContain(privateValue);
+    }
+  });
+
+  it("returns academic issues without publishing", async () => {
+    const row = publicationRow();
+
+    row.versions[0]!.questions[0]!.prompt = "";
+
+    mocks.detail.mockResolvedValue(row);
+
+    const response = await validationGet().expect(200);
+
+    expectValidationIssue(
+      response.body,
+      "QUESTION_PROMPT_REQUIRED",
+      "questions[0].prompt",
+    );
+  });
+
+  it("reports an assessment without an editable draft", async () => {
+    mocks.detail.mockResolvedValue({
+      ...publicationRow(),
+      versions: [],
+    });
+
+    const response = await validationGet().expect(200);
+
+    expect(response.body.data.draftVersionId).toBeNull();
+
+    expectValidationIssue(
+      response.body,
+      "EDITABLE_DRAFT_REQUIRED",
+      "draftVersion",
+    );
+
+    expect(mocks.publicationAttempts).not.toHaveBeenCalled();
+  });
+
+  it("reports multiple editable drafts", async () => {
+    const row = publicationRow();
+
+    mocks.detail.mockResolvedValue({
+      ...row,
+      versions: [
+        row.versions[0]!,
+        {
+          ...row.versions[0]!,
+          id: publicationIds.published,
+        },
+      ],
+    });
+
+    const response = await validationGet().expect(200);
+
+    expect(response.body.data.draftVersionId).toBeNull();
+
+    expectValidationIssue(
+      response.body,
+      "MULTIPLE_EDITABLE_DRAFTS",
+      "draftVersion",
+    );
+  });
+
+  it("reports an archived assessment as invalid", async () => {
+    mocks.detail.mockResolvedValue({
+      ...publicationRow(),
+      status: "ARCHIVED",
+    });
+
+    const response = await validationGet().expect(200);
+
+    expectValidationIssue(response.body, "ASSESSMENT_STATUS_INVALID", "status");
+  });
+
+  it("rejects a level belonging to another course", async () => {
+    mocks.publicationLevel.mockResolvedValue({
+      courseId: publicationIds.published,
+    });
+
+    const response = await validationGet().expect(200);
+
+    expectValidationIssue(response.body, "ACADEMIC_HIERARCHY_INVALID", "scope");
+  });
+
+  it("rejects a unit belonging to another level", async () => {
+    mocks.publicationUnit.mockResolvedValue({
+      levelId: publicationIds.published,
+    });
+
+    const response = await validationGet().expect(200);
+
+    expectValidationIssue(response.body, "ACADEMIC_HIERARCHY_INVALID", "scope");
+  });
+
+  it("rejects a missing academic level", async () => {
+    mocks.publicationLevel.mockResolvedValue(null);
+
+    const response = await validationGet().expect(200);
+
+    expectValidationIssue(response.body, "ACADEMIC_HIERARCHY_INVALID", "scope");
+  });
+
+  it("accepts a published assessment with a valid new draft", async () => {
+    mocks.detail.mockResolvedValue({
+      ...publicationRow(),
+
+      status: "PUBLISHED",
+      publishedVersionId: publicationIds.published,
+
+      publishedVersion: {
+        id: publicationIds.published,
+        assessmentId,
+        sealedAt: new Date("2027-01-01T00:00:00Z"),
+      },
+    });
+
+    const response = await validationGet().expect(200);
+
+    expect(response.body.data.valid).toBe(true);
+    expect(response.body.data.issues).toEqual([]);
+  });
+
+  it.each([
+    {
+      name: "missing published version",
+      version: null,
+    },
+    {
+      name: "unsealed published version",
+      version: {
+        id: publicationIds.published,
+        assessmentId,
+        sealedAt: null,
+      },
+    },
+    {
+      name: "foreign published version",
+      version: {
+        id: publicationIds.published,
+        assessmentId: publicationIds.unit,
+        sealedAt: new Date(0),
+      },
+    },
+    {
+      name: "inconsistent published version identifier",
+      version: {
+        id: publicationIds.optionA,
+        assessmentId,
+        sealedAt: new Date(0),
+      },
+    },
+  ])("rejects $name", async ({ version }) => {
+    mocks.detail.mockResolvedValue({
+      ...publicationRow(),
+
+      status: "PUBLISHED",
+      publishedVersionId: publicationIds.published,
+      publishedVersion: version,
+    });
+
+    const response = await validationGet().expect(200);
+
+    expectValidationIssue(
+      response.body,
+      "PUBLISHED_VERSION_INVALID",
+      "publishedVersionId",
+    );
+  });
+
+  it("rejects a DRAFT with a published version pointer", async () => {
+    mocks.detail.mockResolvedValue({
+      ...publicationRow(),
+
+      publishedVersionId: publicationIds.published,
+
+      publishedVersion: {
+        id: publicationIds.published,
+        assessmentId,
+        sealedAt: new Date(0),
+      },
+    });
+
+    const response = await validationGet().expect(200);
+
+    expectValidationIssue(
+      response.body,
+      "PUBLISHED_VERSION_INVALID",
+      "publishedVersionId",
+    );
+  });
+
+  it("rejects a draft containing existing attempts", async () => {
+    mocks.publicationAttempts.mockResolvedValue(1);
+
+    const response = await validationGet().expect(200);
+
+    expectValidationIssue(response.body, "DRAFT_HAS_ATTEMPTS", "attempts");
+  });
+
+  it("rejects unsupported multimedia and matching pairs", async () => {
+    const row = publicationRow();
+    const version = row.versions[0]!;
+    const question = version.questions[0]!;
+
+    mocks.detail.mockResolvedValue({
+      ...row,
+
+      versions: [
+        {
+          ...version,
+
+          questions: [
+            {
+              ...question,
+              mediaId: publicationIds.published,
+
+              _count: {
+                pairs: 1,
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const response = await validationGet().expect(200);
+
+    expectValidationIssue(
+      response.body,
+      "QUESTION_MEDIA_UNSUPPORTED",
+      "questions[0].media",
+    );
+
+    expectValidationIssue(
+      response.body,
+      "QUESTION_PAIRS_UNSUPPORTED",
+      "questions[0].pairs",
+    );
+  });
+
+  it("uses one read-only repeatable-read transaction", async () => {
+    await validationGet().expect(200);
+
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+
+    expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), {
+      isolationLevel: "RepeatableRead",
+    });
+
+    expect(mocks.execute).toHaveBeenCalledTimes(1);
+
+    expect(mocks.execute.mock.calls[0]?.[0].join("")).toBe(
+      "SET TRANSACTION READ ONLY",
+    );
+
+    expect(mocks.detail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: assessmentId,
+        },
+      }),
+    );
+
+    const selection = mocks.detail.mock.calls[0]?.[0].select;
+
+    expect(selection.versions.where).toEqual({
+      sealedAt: null,
+    });
+
+    expect(selection.versions.take).toBe(2);
+
+    expect(selection.versions.select.questions.orderBy).toEqual([
+      { position: "asc" },
+      { id: "asc" },
+    ]);
+
+    expect(selection.versions.select.questions.select.options.orderBy).toEqual([
+      { position: "asc" },
+      { id: "asc" },
+    ]);
+
+    expect(mocks.publicationLevel).toHaveBeenCalledWith({
+      where: {
+        id: publicationIds.level,
+      },
+      select: {
+        courseId: true,
+      },
+    });
+
+    expect(mocks.publicationUnit).toHaveBeenCalledWith({
+      where: {
+        id: publicationIds.unit,
+      },
+      select: {
+        levelId: true,
+      },
+    });
+
+    expect(mocks.publicationAttempts).toHaveBeenCalledWith({
+      where: {
+        versionId: publicationIds.version,
+      },
+    });
+  });
+
+  it("returns 404 for a missing assessment", async () => {
+    mocks.detail.mockResolvedValue(null);
+
+    const response = await validationGet().expect(404);
+
+    expect(response.body.error.code).toBe("ASSESSMENT_NOT_FOUND");
+
+    expect(mocks.publicationLevel).not.toHaveBeenCalled();
+
+    expect(mocks.publicationUnit).not.toHaveBeenCalled();
+
+    expect(mocks.publicationAttempts).not.toHaveBeenCalled();
+  });
+
+  it("requires authentication", async () => {
+    await request(app()).get(publicationValidationPath).expect(401);
+
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it.each(["STUDENT", "TEACHER"])(
+    "rejects USER with profile %s",
+    async (profileType) => {
+      mocks.session.mockResolvedValue({
+        user: {
+          role: "USER",
+          profileType,
+          status: "ACTIVE",
+        },
+      });
+
+      await validationGet().expect(403);
+
+      expect(mocks.transaction).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects an invalid assessment UUID", async () => {
+    await adminGet("/api/v1/admin/assessments/invalid/validation").expect(400);
+
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("rejects unexpected query parameters", async () => {
+    await adminGet(publicationValidationPath + "?includeRubric=true").expect(
+      400,
+    );
+
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("is unavailable when the official module is disabled", async () => {
+    await request(app({})).get(publicationValidationPath).expect(404);
+
+    expect(mocks.session).not.toHaveBeenCalled();
+
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("sanitizes database errors during validation", async () => {
+    mocks.publicationLevel.mockRejectedValue(
+      new Error("PRIVATE_DATABASE_DIAGNOSTIC"),
+    );
+
+    const response = await validationGet().expect(500);
+
+    expect(response.body.error.code).toBe("ASSESSMENT_READ_FAILED");
+
+    expect(JSON.stringify(response.body)).not.toContain(
+      "PRIVATE_DATABASE_DIAGNOSTIC",
     );
   });
 });

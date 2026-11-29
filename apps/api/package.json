@@ -30,7 +30,8 @@
     "test:official:draft": "vitest run tests/assessments.draft.test.ts tests/assessments.create.test.ts tests/assessments.admin.test.ts tests/official-isolation.test.ts",
     "test:official:create-real": "vitest run --config vitest.official-create.config.ts --reporter=verbose",
     "test:official:draft-unit": "vitest run tests/official-draft.test.ts tests/official-draft-repair.test.ts",
-    "test:official:draft-real": "vitest run --config vitest.official-draft.config.ts --reporter=verbose"
+    "test:official:draft-real": "vitest run --config vitest.official-draft.config.ts --reporter=verbose",
+    "test:official:validation": "vitest run tests/assessments.publish-validation.test.ts tests/assessments.draft.test.ts tests/assessments.create.test.ts tests/assessments.admin.test.ts tests/official-isolation.test.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1136.0",
