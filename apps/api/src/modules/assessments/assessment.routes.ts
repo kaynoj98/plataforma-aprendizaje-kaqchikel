@@ -1,4 +1,5 @@
 import { Router, type RequestHandler } from "express";
+import { archiveAssessmentSchema, archiveAssessmentQuerySchema } from "./assessment.archive-schema.js";
 import { Role } from "../../generated/prisma/client.js";
 import { authenticate } from "../../middlewares/authenticate.js";
 import { authorize } from "../../middlewares/authorize.js";
@@ -16,6 +17,7 @@ import {
   replaceAssessmentDraft,
   getAssessmentValidation,
   publishOfficialAssessment,
+  archiveOfficialAssessment,
 } from "./assessment.controller.js";
 import { editDraftSchema } from "./assessment.draft-schema.js";
 import {
@@ -131,6 +133,17 @@ export function createAdminAssessmentRouter(
     validateQuery(createAssessmentVersionQuerySchema),
     validateBody(createAssessmentVersionSchema),
     createAssessmentVersion,
+  );
+  router.post(
+    "/assessments/:id/archive",
+    privateResponse,
+    requireAssessmentOrigin,
+    authenticate,
+    authorize(Role.ADMIN),
+    validateParams(assessmentIdParamsSchema),
+    validateQuery(archiveAssessmentQuerySchema),
+    validateBody(archiveAssessmentSchema),
+    archiveOfficialAssessment,
   );
   return router;
 }

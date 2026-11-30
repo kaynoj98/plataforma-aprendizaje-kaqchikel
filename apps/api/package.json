@@ -34,7 +34,10 @@
     "test:official:validation": "vitest run tests/assessments.publish-validation.test.ts tests/assessments.draft.test.ts tests/assessments.create.test.ts tests/assessments.admin.test.ts tests/official-isolation.test.ts",
     "test:official:publish": "vitest run tests/assessments.publish.test.ts tests/assessments.publish-validation.test.ts tests/assessments.draft.test.ts tests/assessments.create.test.ts tests/assessments.admin.test.ts tests/official-isolation.test.ts",
     "test:official:publish-real": "vitest run --config vitest.official-publish.config.ts",
-    "test:official:version": "vitest run tests/assessments.version.test.ts tests/assessments.publish.test.ts tests/assessments.publish-validation.test.ts tests/assessments.draft.test.ts tests/assessments.create.test.ts tests/assessments.admin.test.ts tests/official-isolation.test.ts"
+    "test:official:version": "vitest run tests/assessments.version.test.ts tests/assessments.publish.test.ts tests/assessments.publish-validation.test.ts tests/assessments.draft.test.ts tests/assessments.create.test.ts tests/assessments.admin.test.ts tests/official-isolation.test.ts",
+    "test:official:archive": "vitest run tests/assessments.archive.test.ts tests/assessments.version.test.ts tests/assessments.publish.test.ts tests/assessments.publish-validation.test.ts tests/assessments.draft.test.ts tests/assessments.create.test.ts tests/assessments.admin.test.ts tests/official-isolation.test.ts",
+    "test:official:archive-infra": "vitest run tests/official-archive-infrastructure.test.ts",
+    "test:official:archive-preflight": "tsx tests/official-publish/archive-preflight.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1136.0",

@@ -27,7 +27,9 @@
     "tests/assessments.publish-validation.test.ts",
     "tests/official-publish/**/*.ts",
     "vitest.official-publish.config.ts",
-    "tests/assessments.version.test.ts"
+    "tests/assessments.version.test.ts",
+    "tests/assessments.archive.test.ts",
+    "tests/official-archive-infrastructure.test.ts"
   ],
   "exclude": ["node_modules", "dist"]
 }

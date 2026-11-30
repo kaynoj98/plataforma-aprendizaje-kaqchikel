@@ -10,6 +10,8 @@ import { withPublicationRun } from "./execution.js";
 import { checked, observe, inventory } from "./database.js";
 import { sameInventory } from "../official-draft/plan.js";
 import { publicationScenarios } from "./scenarios.js";
+import { archiveScenarios } from "./archive-scenarios.js";
+import { disableAcademicUsers } from "./archive-academic.js";
 
 vi.mock(
   "../../src/lib/prisma.js",
@@ -87,10 +89,10 @@ function sameIds(actual: string[], expected: string[]) {
   );
 }
 
-it("C3 and C4 real publication, rollback, concurrent operations and retained sealed history", async () => {
+it("C3/C4/C5 real administrative transitions, rollback, races and retained history", async () => {
   try {
     await withPublicationRun(async ({ plan, fixtures, log, mode }) => {
-      const verifyVersioning = mode === "C4";
+      const verifyVersioning = mode === "C4" || mode === "C5";
       const prefix = mode.toLowerCase();
 
       let server: Server | undefined;
@@ -166,7 +168,7 @@ it("C3 and C4 real publication, rollback, concurrent operations and retained sea
             data: {
               id: plan.userId,
 
-              firstName: "Synthetic C3",
+              firstName: "Synthetic " + mode,
               lastName: plan.runId,
 
               email,
@@ -186,7 +188,7 @@ it("C3 and C4 real publication, rollback, concurrent operations and retained sea
             data: {
               id: plan.courseId,
 
-              title: "Synthetic C3 " + plan.runId,
+              title: "Synthetic " + mode + " " + plan.runId,
 
               slug,
 
@@ -194,7 +196,7 @@ it("C3 and C4 real publication, rollback, concurrent operations and retained sea
 
               createdById: plan.userId,
 
-              status: "DRAFT",
+              status: mode === "C5" ? "PUBLISHED" : "DRAFT",
             },
 
             select: { id: true },
@@ -206,11 +208,11 @@ it("C3 and C4 real publication, rollback, concurrent operations and retained sea
 
               courseId: plan.courseId,
 
-              title: "Synthetic C3 level",
+              title: "Synthetic " + mode + " level",
 
               position: 0,
 
-              status: "DRAFT",
+              status: mode === "C5" ? "PUBLISHED" : "DRAFT",
             },
 
             select: { id: true },
@@ -222,11 +224,11 @@ it("C3 and C4 real publication, rollback, concurrent operations and retained sea
 
               levelId: plan.levelId,
 
-              title: "Synthetic C3 unit",
+              title: "Synthetic " + mode + " unit",
 
               position: 0,
 
-              status: "DRAFT",
+              status: mode === "C5" ? "PUBLISHED" : "DRAFT",
             },
 
             select: { id: true },
@@ -270,26 +272,29 @@ it("C3 and C4 real publication, rollback, concurrent operations and retained sea
             return;
           }
 
-          // Allow one assessment creation.
+          // One C3/C4 assessment, or two independent irreversible C5 scenarios.
 
           if (
             req.method === "POST" &&
             req.path === createPath &&
-            createCount === 0
+            createCount < (mode === "C5" ? 2 : 1)
           ) {
             createCount++;
             next();
             return;
           }
 
-          const ownedId = log.state.owned.assessments?.[0];
-
-          if (ownedId) {
+          if (mode === "C5" && req.method === "GET" && req.path === createPath) {
+            next();
+            return;
+          }
+          for (const ownedId of log.state.owned.assessments ?? []) {
             const base = `/api/v1/admin/assessments/${ownedId}`;
 
             if (
               (req.method === "PUT" && req.path === `${base}/draft`) ||
               (req.method === "POST" && req.path === `${base}/publish`) ||
+              (mode === "C5" && req.method === "POST" && req.path === `${base}/archive`) ||
               (verifyVersioning &&
                 req.method === "POST" &&
                 req.path === `${base}/versions`) ||
@@ -522,6 +527,10 @@ it("C3 and C4 real publication, rollback, concurrent operations and retained sea
 
         log.save("c3-before-publication-scenarios");
 
+        if (mode === "C5") {
+          stage = "archive-scenarios";
+          await archiveScenarios(first, second, plan, log, fixtures);
+        } else {
         await publicationScenarios(
           first,
           second,
@@ -652,13 +661,14 @@ it("C3 and C4 real publication, rollback, concurrent operations and retained sea
         });
 
         log.save("c3-planned-content-verified");
+        }
       } catch (error) {
         failed = true;
 
         log.state.failure =
-          error instanceof Error && /^C[34]_[A-Z0-9_]+$/.test(error.message)
+          error instanceof Error && /^C[345]_[A-Z0-9_]+$/.test(error.message)
             ? error.message
-            : "C3_UNCLASSIFIED_FAILURE";
+            : mode + "_UNCLASSIFIED_FAILURE";
 
         log.save("c3-failed-at-" + stage);
       } finally {
@@ -751,6 +761,7 @@ it("C3 and C4 real publication, rollback, concurrent operations and retained sea
               });
             });
 
+            if (mode === "C5") await disableAcademicUsers(log);
             await observe(async (client) => {
               const state = await client.query<{
                 valid: boolean;
@@ -813,7 +824,7 @@ it("C3 and C4 real publication, rollback, concurrent operations and retained sea
       log.save("c3-ready-for-final-inventory-check");
 
       console.log({
-        stage: "C3",
+        stage: mode,
 
         credentialsDisabled: log.state.credentialsDisabled,
 

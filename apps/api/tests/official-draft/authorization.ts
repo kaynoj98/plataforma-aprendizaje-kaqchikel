@@ -25,7 +25,7 @@ export async function preflight(env: NodeJS.ProcessEnv) {
   return config;
 }
 
-export async function verifyWritePrivileges(url: string) {
+export async function verifyWritePrivileges(url: string, academic = false) {
   await verifyDestination(url);
 
   const client = new Client({
@@ -59,6 +59,19 @@ export async function verifyWritePrivileges(url: string) {
       AS allowed
     `);
     if (result.rows[0]?.allowed !== true) throw new Error("permissions");
+    if (academic) {
+      const extra = await client.query<{ allowed: boolean }>(
+        `SELECT bool_and(has_table_privilege(current_user,t,'INSERT'))
+          AND has_table_privilege(current_user,'public.assessment_attempts','UPDATE')
+          -- Row locks inside the attempt/review triggers also need UPDATE privilege.
+          AND has_any_column_privilege(current_user,'public.enrollments','UPDATE')
+          AND has_any_column_privilege(current_user,'public.assessment_submissions','UPDATE') AS allowed
+          FROM unnest($1::text[]) t`,
+        [["public.enrollments", "public.assessment_attempts", "public.assessment_responses",
+          "public.assessment_submissions", "public.assessment_item_results", "public.assessment_grade_reviews"]],
+      );
+      if (extra.rows[0]?.allowed !== true) throw new Error("academic permissions");
+    }
   } catch {
     throw new Error("OFFICIAL_B3_PRIVILEGES_FAILED_NO_GRANTS");
   } finally {

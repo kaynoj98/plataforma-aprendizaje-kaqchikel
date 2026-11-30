@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { assertArchiveEvidence } from "./archive-evidence.js";
 import { resolve } from "node:path";
 import { authorizeRun, type PublicationRunMode } from "./authorization.js";
 import {
@@ -60,7 +61,7 @@ export async function withPublicationRun(
           kind: "execution-mode",
           mode,
         });
-        log.save(mode === "C4" ? "c4-reserved" : "c3-reserved");
+        log.save(mode.toLowerCase() + "-reserved");
 
         await work({
           plan,
@@ -156,6 +157,7 @@ export async function withPublicationRun(
           }
         }
 
+        if (mode === "C5") assertArchiveEvidence(state);
         assertDelta(state.baseline, state.final, state.owned);
 
         if (!sameInventory(state.baseline, state.historyAfter)) {
@@ -167,15 +169,13 @@ export async function withPublicationRun(
         if (!log.state.failure) {
           log.state.failure =
             error instanceof Error &&
-            /^OFFICIAL_C[34]_[A-Z0-9_]+$/.test(error.message)
+            /^OFFICIAL_C[345]_[A-Z0-9_]+$/.test(error.message)
               ? error.message
               : `${mode}_UNCLASSIFIED_FAILURE`;
         }
 
         log.save(
-          mode === "C4"
-            ? "c4-manual-reconciliation-required"
-            : "c3-manual-reconciliation-required",
+          mode.toLowerCase() + "-manual-reconciliation-required",
         );
 
         throw new Error(`OFFICIAL_${mode}_FAILED_REVIEW_MANIFEST_NO_RETRY`);

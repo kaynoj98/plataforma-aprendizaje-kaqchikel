@@ -1,4 +1,6 @@
 import { AppError } from "../../errors/app-error.js";
+import { archiveAssessment } from "./assessment.archive-repository.js";
+import type { ArchiveAssessmentInput } from "./assessment.archive-schema.js";
 import { assessmentRepository } from "./assessment.repository.js";
 import type { EditDraftInput } from "./assessment.draft-schema.js";
 import type {
@@ -34,6 +36,19 @@ async function safely<T>(read: () => Promise<T>): Promise<T> {
   }
 }
 export const assessmentService = {
+  async archive(id: string, actorId: string, input: ArchiveAssessmentInput) {
+    try {
+      return await archiveAssessment(id, actorId, input);
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      if (error !== null && typeof error === "object" && "code" in error &&
+        ["P2002", "P2034", "P2025"].includes(String(error.code))) {
+        throw new AppError(409, "ASSESSMENT_ARCHIVE_CONFLICT",
+          "La evaluación cambió. Consulta su estado antes de reintentar.");
+      }
+      throw new AppError(500, "ASSESSMENT_ARCHIVE_FAILED", "No fue posible archivar la evaluación.");
+    }
+  },
   editor(id: string) {
     return safely(async () => {
       const result = await assessmentRepository.editor(id);

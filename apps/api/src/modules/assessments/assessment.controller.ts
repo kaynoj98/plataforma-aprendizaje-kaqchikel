@@ -1,4 +1,5 @@
 import type { RequestHandler } from "express";
+import type { ArchiveAssessmentInput } from "./assessment.archive-schema.js";
 import type { CourseIdParams } from "../courses/course.schemas.js";
 import type {
   AssessmentDetailQuery,
@@ -21,6 +22,14 @@ export const replaceAssessmentDraft: RequestHandler = async (req, res) => {
     req.body as EditDraftInput,
   );
   res.json({ success: true, data: result });
+};
+
+export const archiveOfficialAssessment: RequestHandler = async (req, res) => {
+  if (!req.auth)
+    throw new AppError(401, "AUTHENTICATION_REQUIRED", "Debes iniciar sesión.");
+  const { id } = req.validatedParams as { id: string };
+  const result = await assessmentService.archive(id, req.auth.user.id, req.body as ArchiveAssessmentInput);
+  res.status(200).json({ success: true, data: result });
 };
 
 export const createAssessment: RequestHandler = async (req, res) => {

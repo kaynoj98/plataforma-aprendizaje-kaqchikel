@@ -21,7 +21,7 @@ function ensure(condition: unknown, code: string): asserts condition {
   }
 }
 
-const canonical = (value: unknown): string =>
+export const canonical = (value: unknown): string =>
   JSON.stringify(value, (_key, v) =>
     v && typeof v === "object" && !Array.isArray(v)
       ? Object.fromEntries(
@@ -30,16 +30,18 @@ const canonical = (value: unknown): string =>
       : v,
   );
 
-async function snapshot(id: string) {
+export async function snapshot(id: string) {
   return observe(async (client) => {
     const assessment = await client.query<{
       id: string;
       status: string;
       revision: number;
       published_version_id: string | null;
+      definition: Record<string, unknown>;
     }>(
       `
-      SELECT id, status, revision, published_version_id
+      SELECT id, status, revision, published_version_id,
+        to_jsonb(assessments) AS definition
       FROM assessments
       WHERE id = $1::uuid
       `,
@@ -679,7 +681,7 @@ type HttpResult = {
   };
 };
 
-async function coordinatedRace(
+export async function coordinatedRace(
   id: string,
   first: () => PromiseLike<HttpResult>,
   second: () => PromiseLike<HttpResult>,
@@ -821,7 +823,7 @@ async function coordinatedRace(
   return results;
 }
 
-async function unchanged(
+export async function unchanged(
   scenario: string,
   action: () => PromiseLike<HttpResult>,
   expectedStatus: number,

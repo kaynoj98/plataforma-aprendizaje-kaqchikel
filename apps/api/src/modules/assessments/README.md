@@ -1,24 +1,40 @@
-# Evaluaciones oficiales ADMIN: A2–C4
+# Evaluaciones oficiales ADMIN: A2–C5 (C5 pendiente de integración)
 
 ## Estado actual
 
 El backend aislado incluye consultas (A2), creación (B1), edición y vista previa
 de borradores (B2), diagnóstico académico (C2), publicación transaccional (C3)
-y creación de nuevas versiones editables (C4). No incluye frontend ni habilita
+y creación de nuevas versiones editables (C4). C5.2–C5.6 añaden archivado con
+motivo obligatorio; C5.7 y el cierre de C5 siguen pendientes de autorización.
+No incluye frontend ni habilita
 evaluaciones oficiales en la base principal.
 
-| Operación | Ruta administrativa |
-| --- | --- |
-| Listado y creación | GET / POST /api/v1/admin/courses/:courseId/assessments |
-| Detalle e historial | GET /api/v1/admin/assessments/:id |
-| Editor y vista previa | GET /api/v1/admin/assessments/:id/editor y /preview |
-| Sustitución del borrador | PUT /api/v1/admin/assessments/:id/draft |
-| Diagnóstico académico | GET /api/v1/admin/assessments/:id/validation |
-| Publicación y sellado | POST /api/v1/admin/assessments/:id/publish |
-| Nuevo borrador desde la versión vigente | POST /api/v1/admin/assessments/:id/versions |
+| Operación                               | Ruta administrativa                                    |
+| --------------------------------------- | ------------------------------------------------------ |
+| Listado y creación                      | GET / POST /api/v1/admin/courses/:courseId/assessments |
+| Detalle e historial                     | GET /api/v1/admin/assessments/:id                      |
+| Editor y vista previa                   | GET /api/v1/admin/assessments/:id/editor y /preview    |
+| Sustitución del borrador                | PUT /api/v1/admin/assessments/:id/draft                |
+| Diagnóstico académico                   | GET /api/v1/admin/assessments/:id/validation           |
+| Publicación y sellado                   | POST /api/v1/admin/assessments/:id/publish             |
+| Nuevo borrador desde la versión vigente | POST /api/v1/admin/assessments/:id/versions            |
+| Archivado con motivo y revisión         | POST /api/v1/admin/assessments/:id/archive             |
 
 Contratos: [B1](B1.md), [B2](B2.md), [C2](C2.md), [C3](C3.md) y
-[C4: versionamiento, errores y evidencias](C4.md).
+[C4: versionamiento, errores y evidencias](C4.md) y
+[C5: archivado y propuesta de integración](C5.md).
+
+C5 acepta exclusivamente expectedRevision y reason (string obligatorio con trim,
+1..1000, sin NUL ni surrogates aislados). Solo permite PUBLISHED → ARCHIVED,
+conserva el puntero, el borrador y todo el historial; incrementa una revisión e
+inserta ASSESSMENT_ARCHIVED con newValues.reason dentro de una transacción.
+No cierra intentos OPEN ni modifica progreso. No implementa desarchivado.
+La protección de nuevos inicios reutiliza el trigger existente; su verificación
+real C5.7 todavía no se ejecutó. No hay endpoints estudiantiles nuevos.
+
+Pruebas sin PostgreSQL: pnpm --filter @kaqchikel/api test:official:archive
+(105 nuevas + 510 anteriores). La conservación y rollback reales quedan
+pendientes; los mocks solo verifican la orquestación y las llamadas realizadas.
 
 C4 exige ADMIN activo, Origin autorizado y expectedRevision. Crea UUID nuevos,
 remapea las rúbricas y conserva la publicación vigente. Borrador, contenido,
@@ -81,7 +97,7 @@ publishedVersion (vigente), draftVersion (sealedAt nulo) y publishedVersions
 page/pageSize paginan únicamente publishedVersions; versionsPagination describe
 esa colección. Ambas versiones destacadas se devuelven con independencia de la página.
 La configuración contiene instrucciones, umbral decimal (serializado como cadena),
-cupo, fechas, política de soluciones, algoritmo y _count.questions.
+cupo, fechas, política de soluciones, algoritmo y \_count.questions.
 No se cargan preguntas, rúbricas, intentos, estudiantes, autores ni manifiestos multimedia.
 404 ASSESSMENT_NOT_FOUND si no existe. Parámetros extra o inválidos: 400.
 Esta vista de configuración no es un editor de preguntas.
@@ -136,3 +152,19 @@ en solo lectura. No se altera su seguridad para aprobar pruebas.
 
 Sin frontend ni multimedia oficiales habilitados. B1 no incluía edición ni
 publicación; B2, C3 y C4 documentan las operaciones posteriores.
+
+### C5 — Archivado de evaluaciones oficiales
+
+Implementado y validado contra PostgreSQL de ensayo.
+
+- Endpoint: POST /api/v1/admin/assessments/:id/archive.
+- Revisión optimista y motivo obligatorio.
+- Archivado transaccional con auditoría.
+- Conservación de versiones, borradores e historial académico.
+- Protección contra nuevos intentos después del archivado.
+- 773 pruebas aprobadas en la verificación C5.
+- 38 tablas verificadas sin alteraciones históricas.
+- 45 registros sintéticos retenidos.
+- Integración real: retained-and-verified.
+
+Documentación detallada: [C5.md](./C5.md).

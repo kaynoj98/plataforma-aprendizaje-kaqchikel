@@ -102,7 +102,12 @@ export async function inventory(
   const result: Inventory = {};
   for (const { name } of tables.rows) {
     const ids = owned[name] ?? [];
-    const filter = ids.length ? " WHERE NOT (t.id = ANY($1::uuid[]))" : "";
+    // Official evidence uses natural/composite keys, not a synthetic id column.
+    // The allowlist is fixed; values always remain query parameters.
+    const composite = name === "assessment_responses" || name === "assessment_item_results";
+    const key = composite ? "(t.attempt_id::text || ':' || t.question_id::text)"
+      : name === "assessment_submissions" ? "t.attempt_id" : "t.id";
+    const filter = ids.length ? ` WHERE NOT (${key} = ANY($1::${composite ? "text" : "uuid"}[]))` : "";
     const params = ids.length ? [ids] : [];
     const table = "public." + quote(name);
     const count = await client.query<{ count: number }>(
