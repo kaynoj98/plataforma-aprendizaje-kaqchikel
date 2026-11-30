@@ -87,24 +87,21 @@ function sameIds(actual: string[], expected: string[]) {
   );
 }
 
-it("C3 real publication, rollback, concurrent operations and retained sealed history", async () => {
+it("C3 and C4 real publication, rollback, concurrent operations and retained sealed history", async () => {
   try {
-    await withPublicationRun(async ({ plan, fixtures, log }) => {
-      let server: Server | undefined;
+    await withPublicationRun(async ({ plan, fixtures, log, mode }) => {
+      const verifyVersioning = mode === "C4";
+      const prefix = mode.toLowerCase();
 
+      let server: Server | undefined;
       let failed = false;
       let fixtureAttempted = false;
-
       let stage = "baseline";
-
       let password = randomBytes(48).toString("hex");
-
       let passwordHash = "";
 
-      const email = `official-c3-${plan.runId}@example.invalid`;
-
-      const slug = `official-c3-${plan.runId}`;
-
+      const email = `official-${prefix}-${plan.runId}@example.invalid`;
+      const slug = `official-${prefix}-${plan.runId}`;
       const errors = vi
         .spyOn(console, "error")
         .mockImplementation(() => undefined);
@@ -281,9 +278,7 @@ it("C3 real publication, rollback, concurrent operations and retained sealed his
             createCount === 0
           ) {
             createCount++;
-
             next();
-
             return;
           }
 
@@ -295,13 +290,15 @@ it("C3 real publication, rollback, concurrent operations and retained sealed his
             if (
               (req.method === "PUT" && req.path === `${base}/draft`) ||
               (req.method === "POST" && req.path === `${base}/publish`) ||
+              (verifyVersioning &&
+                req.method === "POST" &&
+                req.path === `${base}/versions`) ||
               (req.method === "GET" &&
                 [base, `${base}/editor`, `${base}/validation`].includes(
                   req.path,
                 ))
             ) {
               next();
-
               return;
             }
           }
@@ -525,7 +522,14 @@ it("C3 real publication, rollback, concurrent operations and retained sealed his
 
         log.save("c3-before-publication-scenarios");
 
-        await publicationScenarios(first, second, plan.userId, log, fixtures);
+        await publicationScenarios(
+          first,
+          second,
+          plan.userId,
+          log,
+          fixtures,
+          verifyVersioning,
+        );
 
         // 8. Verify planned content identifiers.
 
@@ -618,6 +622,7 @@ it("C3 real publication, rollback, concurrent operations and retained sealed his
           );
 
           const actions = audits.rows.map((row) => row.action);
+          const expectedVersionAudits = verifyVersioning ? 1 : 0;
 
           ensure(
             audits.rows.every((row) => row.actor_user_id === plan.userId) &&
@@ -625,16 +630,23 @@ it("C3 real publication, rollback, concurrent operations and retained sealed his
                 .length === 1 &&
               actions.filter((action) => action === "ASSESSMENT_PUBLISHED")
                 .length === 2 &&
+              actions.filter(
+                (action) => action === "ASSESSMENT_VERSION_CREATED",
+              ).length === expectedVersionAudits &&
               [2, 3].includes(
                 actions.filter(
                   (action) => action === "ASSESSMENT_DRAFT_UPDATED",
                 ).length,
               ) &&
-              [5, 6].includes(actions.length) &&
+              [5 + expectedVersionAudits, 6 + expectedVersionAudits].includes(
+                actions.length,
+              ) &&
               sameIds(
                 audits.rows.map((row) => row.id),
+
                 log.state.owned.audit_logs ?? [],
               ),
+
             "C3_FINAL_AUDIT_OWNERSHIP",
           );
         });
@@ -644,7 +656,7 @@ it("C3 real publication, rollback, concurrent operations and retained sealed his
         failed = true;
 
         log.state.failure =
-          error instanceof Error && /^C3_[A-Z0-9_]+$/.test(error.message)
+          error instanceof Error && /^C[34]_[A-Z0-9_]+$/.test(error.message)
             ? error.message
             : "C3_UNCLASSIFIED_FAILURE";
 

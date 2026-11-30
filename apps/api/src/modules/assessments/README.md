@@ -1,4 +1,42 @@
-# Evaluaciones oficiales ADMIN: A2 y B1
+# Evaluaciones oficiales ADMIN: A2–C4
+
+## Estado actual
+
+El backend aislado incluye consultas (A2), creación (B1), edición y vista previa
+de borradores (B2), diagnóstico académico (C2), publicación transaccional (C3)
+y creación de nuevas versiones editables (C4). No incluye frontend ni habilita
+evaluaciones oficiales en la base principal.
+
+| Operación | Ruta administrativa |
+| --- | --- |
+| Listado y creación | GET / POST /api/v1/admin/courses/:courseId/assessments |
+| Detalle e historial | GET /api/v1/admin/assessments/:id |
+| Editor y vista previa | GET /api/v1/admin/assessments/:id/editor y /preview |
+| Sustitución del borrador | PUT /api/v1/admin/assessments/:id/draft |
+| Diagnóstico académico | GET /api/v1/admin/assessments/:id/validation |
+| Publicación y sellado | POST /api/v1/admin/assessments/:id/publish |
+| Nuevo borrador desde la versión vigente | POST /api/v1/admin/assessments/:id/versions |
+
+Contratos: [B1](B1.md), [B2](B2.md), [C2](C2.md), [C3](C3.md) y
+[C4: versionamiento, errores y evidencias](C4.md).
+
+C4 exige ADMIN activo, Origin autorizado y expectedRevision. Crea UUID nuevos,
+remapea las rúbricas y conserva la publicación vigente. Borrador, contenido,
+revisión y auditoría ASSESSMENT_VERSION_CREATED se guardan en una transacción.
+Un POST repetido con revisión obsoleta devuelve 409; no reproduce un 201 anterior.
+Solo admite el piloto MULTIPLE_CHOICE sin multimedia.
+
+El cierre C4.8 volvió a aprobar ambos typechecks, 510 pruebas de regresión y
+48 de infraestructura sin PostgreSQL. La integración C4 real, ejecutada previamente
+por el propietario, aprobó 1/1 y conserva el manifiesto local
+4d3f3bf0-0c54-4d68-9907-ebd7f06b5120 en retained-and-verified.
+Los 28 registros propios se retienen con credenciales deshabilitadas.
+Véase [el procedimiento C3/C4](../../../tests/official-publish/README.md).
+
+Los apartados siguientes conservan el contrato de lectura A2 y el alcance
+histórico de B1; las limitaciones de esas etapas no describen todo C4.
+
+## Antecedentes A2 y B1
 
 Consultas de A2:
 
@@ -75,11 +113,11 @@ authService.validateSession y el singleton Prisma. No inicia sesiones ni conecta
 PostgreSQL. Comprueba filtros, proyecciones y transacciones; no sustituye una prueba
 real del plan SQL. Supertest requiere permiso de loopback para sus puertos temporales.
 
-## Verificación funcional posterior
+## Procedimiento histórico de verificación A2
 
-La verificación HTTP con PostgreSQL y autenticación real queda pendiente de
-autorización específica si requiere sesiones o fixtures nuevas. No iniciar el API
-normal contra la base principal para probar estas rutas.
+La autenticación real A2 y la integración C4 ya fueron verificadas por el
+propietario. Una nueva ejecución que cree sesiones o fixtures requiere autorización
+específica. No iniciar el API normal contra la base principal para probar estas rutas.
 
 Una vez autorizado un proceso HTTP aislado con preflight A1 y sesiones de ensayo:
 
@@ -96,4 +134,5 @@ no se ejecuta esa comprobación con sesiones reales en este bloque de solo lectu
 Las restricciones del repositorio no convierten el subsistema de sesiones completo
 en solo lectura. No se altera su seguridad para aprobar pruebas.
 
-Sin frontend, multimedia ni migraciones. B1 no incluye edición ni publicación.
+Sin frontend ni multimedia oficiales habilitados. B1 no incluía edición ni
+publicación; B2, C3 y C4 documentan las operaciones posteriores.

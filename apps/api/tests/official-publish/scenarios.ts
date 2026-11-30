@@ -11,6 +11,7 @@ import { prisma } from "../../src/lib/prisma.js";
 import type { Prisma } from "../../src/generated/prisma/client.js";
 import { publishAssessment } from "../../src/modules/assessments/assessment.publish-repository.js";
 import { sqlDiagnostic } from "../official-draft/diagnostics.js";
+import { createAssessmentVersion } from "../../src/modules/assessments/assessment.version-repository.js";
 
 type Agent = ReturnType<typeof request.agent>;
 
@@ -159,14 +160,374 @@ function versionContent(state: Snapshot, versionId: string) {
 
 function recordOwned(log: Journal, state: Snapshot) {
   log.state.owned.assessments = [state.assessment.id];
-
   log.state.owned.assessment_versions = state.versions.map((v) => v.id);
-
   log.state.owned.assessment_questions = state.questions.map((q) => q.id);
-
   log.state.owned.assessment_options = state.options.map((o) => o.id);
-
   log.state.owned.audit_logs = state.audits.map((a) => a.id);
+}
+
+function withoutFields(definition: unknown, fields: string[]) {
+  return Object.fromEntries(
+    Object.entries(definition as Record<string, unknown>).filter(
+      ([key]) => !fields.includes(key),
+    ),
+  );
+}
+
+function verifyClonedContent(
+  before: Snapshot,
+  after: Snapshot,
+  sourceId: string,
+  draftId: string,
+) {
+  const source = versionContent(before, sourceId);
+  const draft = versionContent(after, draftId);
+
+  // 1. Verify identical academic configuration.
+
+  ensure(
+    canonical(withoutFields(source.definition, ["id", "number"])) ===
+      canonical(withoutFields(draft.definition, ["id", "number"])),
+
+    "C4_CLONED_CONFIGURATION_MISMATCH",
+  );
+
+  // 2. Verify content counts.
+
+  ensure(
+    source.questions.length === draft.questions.length &&
+      source.options.length === draft.options.length,
+
+    "C4_CLONED_CONTENT_COUNT_MISMATCH",
+  );
+
+  // 3. Verify independent identifiers.
+
+  const originalIds = new Set([
+    before.assessment.id,
+    ...before.versions.map((v) => v.id),
+    ...before.questions.map((q) => q.id),
+    ...before.options.map((o) => o.id),
+  ]);
+
+  const clonedIds = [
+    draftId,
+    ...draft.questions.map((q) => q.id),
+    ...draft.options.map((o) => o.id),
+  ];
+
+  ensure(
+    clonedIds.every((id) => !originalIds.has(id)) &&
+      new Set(clonedIds).size === clonedIds.length,
+
+    "C4_CLONED_IDENTIFIER_CONFLICT",
+  );
+
+  // 4. Compare each question and its options.
+
+  for (const originalQuestion of source.questions) {
+    const originalDefinition = originalQuestion.definition as Record<
+      string,
+      unknown
+    >;
+
+    const clonedQuestion = draft.questions.find((q) => {
+      const definition = q.definition as Record<string, unknown>;
+
+      return definition.position === originalDefinition.position;
+    });
+
+    ensure(
+      clonedQuestion,
+
+      "C4_CLONED_QUESTION_NOT_FOUND",
+    );
+
+    ensure(
+      canonical(
+        withoutFields(
+          originalQuestion.definition,
+
+          ["id", "version_id", "rubric"],
+        ),
+      ) ===
+        canonical(
+          withoutFields(
+            clonedQuestion.definition,
+
+            ["id", "version_id", "rubric"],
+          ),
+        ),
+
+      "C4_CLONED_QUESTION_MISMATCH",
+    );
+
+    const originalOptions = source.options.filter(
+      (o) => o.question_id === originalQuestion.id,
+    );
+
+    const clonedOptions = draft.options.filter(
+      (o) => o.question_id === clonedQuestion.id,
+    );
+
+    ensure(
+      originalOptions.length === clonedOptions.length,
+
+      "C4_CLONED_OPTION_COUNT_MISMATCH",
+    );
+
+    const optionIdMap = new Map<string, string>();
+
+    // 5. Compare options by their position.
+
+    for (const originalOption of originalOptions) {
+      const originalOptionDefinition = originalOption.definition as Record<
+        string,
+        unknown
+      >;
+
+      const clonedOption = clonedOptions.find((o) => {
+        const definition = o.definition as Record<string, unknown>;
+
+        return definition.position === originalOptionDefinition.position;
+      });
+
+      ensure(
+        clonedOption,
+
+        "C4_CLONED_OPTION_NOT_FOUND",
+      );
+
+      ensure(
+        canonical(
+          withoutFields(
+            originalOption.definition,
+
+            ["id", "question_id"],
+          ),
+        ) ===
+          canonical(
+            withoutFields(
+              clonedOption.definition,
+
+              ["id", "question_id"],
+            ),
+          ),
+
+        "C4_CLONED_OPTION_MISMATCH",
+      );
+
+      optionIdMap.set(
+        originalOption.id,
+
+        clonedOption.id,
+      );
+    }
+
+    // 6. Verify the correction rubric.
+
+    const originalRubric = originalDefinition.rubric as {
+      correctOptionKey: string;
+    };
+
+    const expectedCorrectOption = optionIdMap.get(
+      originalRubric.correctOptionKey,
+    );
+
+    ensure(
+      expectedCorrectOption,
+
+      "C4_ORIGINAL_RUBRIC_INVALID",
+    );
+
+    const clonedDefinition = clonedQuestion.definition as Record<
+      string,
+      unknown
+    >;
+
+    ensure(
+      canonical(clonedDefinition.rubric) ===
+        canonical({
+          correctOptionKey: expectedCorrectOption,
+        }),
+
+      "C4_CLONED_RUBRIC_MISMATCH",
+    );
+  }
+}
+
+async function verifyVersionCreation(
+  id: string,
+  actorId: string,
+  sourceId: string,
+  before: Snapshot,
+  log: Journal,
+) {
+  const after = await snapshot(id);
+
+  // 1. Verify parent assessment state.
+
+  ensure(
+    before.assessment.status === "PUBLISHED" &&
+      after.assessment.status === "PUBLISHED" &&
+      after.assessment.revision === before.assessment.revision + 1 &&
+      before.assessment.published_version_id === sourceId &&
+      after.assessment.published_version_id === sourceId,
+
+    "C4_PARENT_STATE_MISMATCH",
+  );
+
+  // 2. Verify one additional version.
+
+  const previousVersionIds = new Set(before.versions.map((v) => v.id));
+
+  const addedVersions = after.versions.filter(
+    (v) => !previousVersionIds.has(v.id),
+  );
+
+  ensure(
+    addedVersions.length === 1 &&
+      after.versions.length === before.versions.length + 1 &&
+      before.versions.every((v) => v.sealed_at !== null),
+
+    "C4_UNEXPECTED_VERSION_COUNT",
+  );
+
+  const draft = addedVersions[0]!;
+
+  const highestNumber = Math.max(...before.versions.map((v) => v.number));
+
+  ensure(
+    draft.sealed_at === null &&
+      draft.number === highestNumber + 1 &&
+      after.versions.filter((v) => v.sealed_at === null).length === 1,
+
+    "C4_INVALID_NEW_DRAFT",
+  );
+
+  // 3. Verify preservation of historical versions.
+
+  for (const historical of before.versions) {
+    const preserved = after.versions.find((v) => v.id === historical.id);
+
+    ensure(
+      canonical(preserved) === canonical(historical),
+
+      "C4_HISTORICAL_VERSION_CHANGED",
+    );
+
+    ensure(
+      canonical(versionContent(before, historical.id)) ===
+        canonical(versionContent(after, historical.id)),
+
+      "C4_HISTORICAL_CONTENT_CHANGED",
+    );
+  }
+
+  // 4. Verify cloned academic content.
+
+  verifyClonedContent(before, after, sourceId, draft.id);
+
+  const clonedContent = versionContent(after, draft.id);
+
+  ensure(
+    after.questions.length ===
+      before.questions.length + clonedContent.questions.length &&
+      after.options.length ===
+        before.options.length + clonedContent.options.length,
+
+    "C4_UNEXPECTED_CONTENT_DELTA",
+  );
+
+  // 5. Verify the creation audit.
+
+  const previousAuditIds = new Set(before.audits.map((a) => a.id));
+
+  const newAudits = after.audits.filter((a) => !previousAuditIds.has(a.id));
+
+  ensure(
+    newAudits.length === 1 && after.audits.length === before.audits.length + 1,
+
+    "C4_VERSION_AUDIT_COUNT",
+  );
+
+  const audit = newAudits[0]!;
+
+  ensure(
+    audit.action === "ASSESSMENT_VERSION_CREATED" &&
+      audit.actor_user_id === actorId,
+
+    "C4_VERSION_AUDIT_ACTOR",
+  );
+
+  const sourceVersion = before.versions.find((v) => v.id === sourceId);
+
+  ensure(
+    sourceVersion,
+
+    "C4_SOURCE_VERSION_NOT_FOUND",
+  );
+
+  ensure(
+    canonical(audit.old_values) ===
+      canonical({
+        revision: before.assessment.revision,
+        status: "PUBLISHED",
+        publishedVersionId: sourceId,
+        draftVersionId: null,
+      }),
+
+    "C4_VERSION_AUDIT_BEFORE",
+  );
+
+  ensure(
+    canonical(audit.new_values) ===
+      canonical({
+        revision: after.assessment.revision,
+        status: "PUBLISHED",
+        publishedVersionId: sourceId,
+        sourceVersionId: sourceId,
+        sourceVersionNumber: sourceVersion.number,
+        draftVersionId: draft.id,
+        draftVersionNumber: draft.number,
+        sealedAt: null,
+        questionCount: clonedContent.questions.length,
+        optionCount: clonedContent.options.length,
+      }),
+
+    "C4_VERSION_AUDIT_AFTER",
+  );
+
+  ensure(
+    canonical(after.audits.filter((a) => previousAuditIds.has(a.id))) ===
+      canonical(before.audits),
+
+    "C4_PREVIOUS_AUDIT_CHANGED",
+  );
+
+  // 6. Record verified ownership.
+
+  recordOwned(log, after);
+
+  log.state.diagnostics ??= [];
+
+  log.state.diagnostics.push({
+    kind: "version-creation",
+    configurationPreserved: true,
+    identifiersIndependent: true,
+    rubricsRemapped: true,
+    historicalContentPreserved: true,
+    auditVerified: true,
+    questionCount: clonedContent.questions.length,
+    optionCount: clonedContent.options.length,
+  });
+
+  log.save("c4-version-creation-verified");
+
+  return {
+    state: after,
+    versionId: draft.id,
+  };
 }
 
 async function verifyPublication(
@@ -294,9 +655,26 @@ async function verifyPublication(
 
 type HttpResult = {
   status: number;
+
   body: {
+    success?: boolean;
+
     error?: {
       code?: string;
+    };
+
+    data?: {
+      id?: string;
+      status?: string;
+      revision?: number;
+      publishedVersionId?: string | null;
+      draftVersionId?: string;
+
+      draftVersion?: {
+        id: string;
+        number: number;
+        sealedAt: string | null;
+      };
     };
   };
 };
@@ -305,31 +683,26 @@ async function coordinatedRace(
   id: string,
   first: () => PromiseLike<HttpResult>,
   second: () => PromiseLike<HttpResult>,
+  successStatus: 200 | 201 = 200,
 ) {
   const { url } = authorizeRun(process.env);
-
   const blocker = new Client({
     connectionString: url,
-
     connectionTimeoutMillis: 5000,
-
     options: "-c statement_timeout=4000",
   });
 
   let coordinated = false;
   let maxWaiting = 0;
-
   let replies: Promise<PromiseSettledResult<HttpResult>[]> | undefined;
 
   try {
     await blocker.connect();
-
     await blocker.query("BEGIN ISOLATION LEVEL READ COMMITTED");
 
     const identity = await blocker.query(identitySql);
 
     assertIdentity(identity.rows[0]);
-
     ensure(identity.rows[0]?.read_only === "off", "C3_RACE_TRANSACTION_MODE");
 
     const locked = await blocker.query(
@@ -434,7 +807,7 @@ async function coordinatedRace(
     results
       .map((r) => r.status)
       .sort((a, b) => a - b)
-      .join(",") === "200,409",
+      .join(",") === `${successStatus},409`,
     "C3_RACE_UNEXPECTED_STATUS",
   );
 
@@ -705,12 +1078,383 @@ async function verifySealedVersion(versionId: string, log: Journal) {
   log.save("c3-sealed-version-protected");
 }
 
+async function verifyVersionCreationRollback(
+  id: string,
+  actorId: string,
+  sourceId: string,
+  log: Journal,
+) {
+  log.save("c4-before-version-creation-rollback");
+
+  const before = await snapshot(id);
+
+  const beforeInventory = await observe((client) => inventory(client));
+
+  const sourceContent = versionContent(before, sourceId);
+
+  const existingAudit = before.audits.find(
+    (audit) =>
+      audit.actor_user_id === actorId && audit.action === "ASSESSMENT_CREATED",
+  );
+
+  ensure(existingAudit, "C4_ROLLBACK_AUDIT_FIXTURE_MISSING");
+
+  let reachedAudit = false;
+
+  let duplicateRejected = false;
+
+  ensure(transactionControl.next === undefined, "C4_INTERCEPTOR_ALREADY_ARMED");
+
+  try {
+    transactionControl.next = (realTransaction) =>
+      (async (
+        work: (tx: Prisma.TransactionClient) => Promise<unknown>,
+
+        options: {
+          isolationLevel: "ReadCommitted";
+        },
+      ) => {
+        return realTransaction(async (tx) => {
+          const interceptedTx = new Proxy(tx, {
+            get(target, property) {
+              if (property === "auditLog") {
+                return new Proxy(
+                  target.auditLog,
+
+                  {
+                    get(delegate, method) {
+                      if (method === "create") {
+                        return async (args: Prisma.AuditLogCreateArgs) => {
+                          const parent =
+                            await target.assessment.findUniqueOrThrow({
+                              where: { id },
+
+                              select: {
+                                status: true,
+                                revision: true,
+                                publishedVersionId: true,
+                              },
+                            });
+
+                          const draft =
+                            await target.assessmentVersion.findFirst({
+                              where: {
+                                assessmentId: id,
+                                sealedAt: null,
+                              },
+
+                              select: {
+                                id: true,
+                                number: true,
+
+                                _count: {
+                                  select: {
+                                    questions: true,
+                                  },
+                                },
+                              },
+                            });
+
+                          ensure(
+                            draft &&
+                              draft.id !== sourceId &&
+                              parent.status === "PUBLISHED" &&
+                              parent.revision ===
+                                before.assessment.revision + 1 &&
+                              parent.publishedVersionId === sourceId &&
+                              draft._count.questions ===
+                                sourceContent.questions.length,
+
+                            "C4_ROLLBACK_WRITES_NOT_REACHED",
+                          );
+
+                          const optionCount =
+                            await target.assessmentOption.count({
+                              where: {
+                                question: {
+                                  versionId: draft.id,
+                                },
+                              },
+                            });
+
+                          ensure(
+                            optionCount === sourceContent.options.length &&
+                              args.data.action === "ASSESSMENT_VERSION_CREATED",
+
+                            "C4_ROLLBACK_CONTENT_NOT_REACHED",
+                          );
+
+                          reachedAudit = true;
+
+                          // Deliberate primary key collision.
+
+                          await target.auditLog.create({
+                            ...args,
+
+                            data: {
+                              ...args.data,
+
+                              id: existingAudit.id,
+                            },
+                          });
+
+                          // Never allow an unexpected commit.
+
+                          throw new Error(
+                            "C4_ROLLBACK_DUPLICATE_UNEXPECTEDLY_ACCEPTED",
+                          );
+                        };
+                      }
+
+                      return Reflect.get(delegate, method, delegate);
+                    },
+                  },
+                );
+              }
+
+              const value = Reflect.get(target, property, target);
+
+              return typeof value === "function" ? value.bind(target) : value;
+            },
+          });
+
+          return work(interceptedTx);
+        }, options);
+      }) as typeof prisma.$transaction;
+
+    await createAssessmentVersion(id, actorId, {
+      expectedRevision: before.assessment.revision,
+    });
+  } catch (error) {
+    duplicateRejected =
+      reachedAudit &&
+      error !== null &&
+      typeof error === "object" &&
+      "code" in error &&
+      error.code === "P2002";
+  } finally {
+    transactionControl.next = undefined;
+  }
+
+  log.state.diagnostics ??= [];
+
+  log.state.diagnostics.push({
+    kind: "version-creation-rollback",
+    reachedAudit,
+    duplicateRejected,
+  });
+
+  log.save();
+
+  ensure(
+    reachedAudit && duplicateRejected,
+
+    "C4_EXPECTED_AUDIT_FAILURE_NOT_OBSERVED",
+  );
+
+  const after = await snapshot(id);
+
+  ensure(
+    canonical(before) === canonical(after),
+
+    "C4_VERSION_ROLLBACK_CHANGED_STATE",
+  );
+
+  const afterInventory = await observe((client) => inventory(client));
+
+  ensure(
+    sameInventory(beforeInventory, afterInventory),
+
+    "C4_VERSION_ROLLBACK_CHANGED_DATABASE",
+  );
+
+  log.state.diagnostics.push({
+    kind: "version-rollback-verification",
+    rollbackVerified: true,
+    databaseUnchanged: true,
+  });
+
+  log.save("c4-version-rollback-verified");
+}
+
+async function versionCreationScenario(
+  first: Agent,
+  second: Agent,
+  id: string,
+  actorId: string,
+  sourceId: string,
+  log: Journal,
+) {
+  const path = `/api/v1/admin/assessments/${id}/versions`;
+
+  const createVersion = (agent: Agent, revision: number) =>
+    agent
+      .post(path)
+      .set("Origin", "http://localhost:3000")
+      .send({
+        expectedRevision: revision,
+      })
+      .timeout(10000);
+
+  // 1. Verify real transaction rollback.
+
+  await verifyVersionCreationRollback(id, actorId, sourceId, log);
+
+  // 2. Capture the current published state.
+
+  const before = await snapshot(id);
+
+  const revision = before.assessment.revision;
+
+  log.save("c4-before-version-creation-race");
+
+  // 3. Execute two simultaneous requests.
+
+  const results = await coordinatedRace(
+    id,
+
+    () => createVersion(first, revision),
+
+    () => createVersion(second, revision),
+
+    201,
+  );
+
+  const winner = results.find((result) => result.status === 201);
+
+  ensure(
+    winner?.body.success === true,
+
+    "C4_VERSION_CREATION_RESPONSE_INVALID",
+  );
+
+  // 4. Independently verify PostgreSQL.
+
+  const created = await verifyVersionCreation(
+    id,
+    actorId,
+    sourceId,
+    before,
+    log,
+  );
+
+  const data = winner.body.data;
+
+  const draft = created.state.versions.find(
+    (version) => version.id === created.versionId,
+  );
+
+  ensure(
+    data &&
+      draft &&
+      data.id === id &&
+      data.status === "PUBLISHED" &&
+      data.revision === revision + 1 &&
+      data.publishedVersionId === sourceId &&
+      data.draftVersionId === created.versionId &&
+      data.draftVersion?.id === created.versionId &&
+      data.draftVersion?.number === draft.number &&
+      data.draftVersion?.sealedAt === null,
+
+    "C4_VERSION_HTTP_PERSISTENCE_MISMATCH",
+  );
+
+  // 5. Preserve evidence of generated identifiers.
+
+  const cloned = versionContent(created.state, created.versionId);
+
+  const clonedQuestionIds = cloned.questions.map((q) => q.id);
+
+  const clonedOptionIds = cloned.options.map((o) => o.id);
+
+  const plannedIds = new Set(
+    (log.state.plannedContent ?? []).flatMap((item) => [
+      item.questionId,
+      ...item.optionIds,
+    ]),
+  );
+
+  ensure(
+    [created.versionId, ...clonedQuestionIds, ...clonedOptionIds].every(
+      (id) => !plannedIds.has(id),
+    ),
+
+    "C4_CLONED_PLANNED_IDENTIFIER_CONFLICT",
+  );
+
+  // 6. Verify that unrelated records remain intact.
+
+  const historicalInventory = await observe((client) =>
+    inventory(client, log.state.owned),
+  );
+
+  ensure(
+    log.state.baseline &&
+      sameInventory(log.state.baseline, historicalInventory),
+
+    "C4_CLONING_CHANGED_HISTORICAL_DATABASE",
+  );
+
+  log.state.diagnostics ??= [];
+
+  log.state.diagnostics.push({
+    kind: "version-creation-race",
+
+    raceVerified: true,
+
+    statuses: [201, 409],
+
+    versionId: created.versionId,
+
+    questionIds: clonedQuestionIds,
+
+    optionIds: clonedOptionIds,
+
+    historicalIntegrity: true,
+  });
+
+  log.save("c4-version-creation-race-verified");
+
+  // 7. Reject stale revision.
+
+  await unchanged(
+    "c4-stale-version-creation",
+
+    () => createVersion(first, revision),
+
+    409,
+
+    "ASSESSMENT_REVISION_CONFLICT",
+
+    log,
+  );
+
+  // 8. Reject another editable draft.
+
+  await unchanged(
+    "c4-existing-editable-draft",
+
+    () => createVersion(first, created.state.assessment.revision),
+
+    409,
+
+    "ASSESSMENT_DRAFT_ALREADY_EXISTS",
+
+    log,
+  );
+
+  log.save("c4-version-scenarios-verified");
+
+  return created;
+}
+
 export async function publicationScenarios(
   first: Agent,
   second: Agent,
   actorId: string,
   log: Journal,
   fixtures: PublicationFixtures,
+  verifyVersioning = false,
 ) {
   const id = log.state.owned.assessments?.[0];
 
@@ -746,6 +1490,31 @@ export async function publicationScenarios(
       state.questions.length === 0,
     "C3_INVALID_INITIAL_STATE",
   );
+
+  if (verifyVersioning) {
+    await unchanged(
+      "c4-unpublished-assessment",
+
+      () =>
+        first
+
+          .post(`${basePath}/versions`)
+
+          .set("Origin", "http://localhost:3000")
+
+          .send({
+            expectedRevision: state.assessment.revision,
+          })
+
+          .timeout(10000),
+
+      409,
+
+      "ASSESSMENT_VERSION_NOT_ALLOWED",
+
+      log,
+    );
+  }
 
   // 1. Reject empty publication.
 
@@ -793,11 +1562,8 @@ export async function publicationScenarios(
   log.save("c3-before-edit-publish-race");
 
   const raceBefore = await snapshot(id);
-
   const raceRevision = raceBefore.assessment.revision;
-
   const editedTitle = "C3 — Version 1 revised";
-
   const race = await coordinatedRace(
     id,
 
@@ -903,57 +1669,83 @@ export async function publicationScenarios(
     log,
   );
 
-  // 7. Prepare synthetic V2.
+  // 7. Prepare the next editable version.
 
-  const v2 = randomUUID();
+  let v2: string;
 
-  log.state.owned.assessment_versions ??= [];
+  if (verifyVersioning) {
+    // C4: create V2 through the real HTTP endpoint.
 
-  log.state.owned.assessment_versions.push(v2);
+    const created = await versionCreationScenario(
+      first,
+      second,
+      id,
+      actorId,
+      v1,
+      log,
+    );
 
-  log.save("c3-before-create-v2-fixture");
+    v2 = created.versionId;
 
-  await checked(async (tx) => {
-    const locked = await tx.$queryRaw<{ id: string }[]>`
+    state = created.state;
+  } else {
+    // C3: preserve the original synthetic fixture.
+
+    v2 = randomUUID();
+
+    log.state.owned.assessment_versions ??= [];
+
+    log.state.owned.assessment_versions.push(v2);
+
+    log.save("c3-before-create-v2-fixture");
+
+    await checked(async (tx) => {
+      const locked = await tx.$queryRaw<{ id: string }[]>`
       SELECT id
       FROM assessments
       WHERE id = ${id}::uuid
       FOR UPDATE
     `;
 
-    ensure(locked.length === 1, "C3_V2_PARENT_NOT_FOUND");
+      ensure(
+        locked.length === 1,
 
-    await tx.assessmentVersion.create({
-      data: {
-        id: v2,
+        "C3_V2_PARENT_NOT_FOUND",
+      );
 
-        assessmentId: id,
+      await tx.assessmentVersion.create({
+        data: {
+          id: v2,
 
-        number: 2,
+          assessmentId: id,
 
-        title: "C3 — Version 2",
+          number: 2,
 
-        instructions: "",
+          title: "C3 — Version 2",
 
-        algorithm: "official-v1",
+          instructions: "",
 
-        passMark: "70.00",
+          algorithm: "official-v1",
 
-        maxAttempts: 2,
+          passMark: "70.00",
 
-        solutionPolicy: "NEVER",
+          maxAttempts: 2,
 
-        sealedAt: null,
-      },
+          solutionPolicy: "NEVER",
+
+          sealedAt: null,
+        },
+      });
     });
-  });
 
-  state = await snapshot(id);
+    state = await snapshot(id);
+  }
 
   ensure(
     state.versions.length === 2 &&
       state.assessment.published_version_id === v1 &&
       state.versions.find((version) => version.id === v2)?.sealed_at === null,
+
     "C3_V2_FIXTURE_INVALID",
   );
 
@@ -983,16 +1775,13 @@ export async function publicationScenarios(
   // 9. Two simultaneous publications.
 
   const v2Before = state;
-
   const v2Revision = v2Before.assessment.revision;
 
   log.save("c3-before-double-publication-race");
 
   await coordinatedRace(
     id,
-
     () => publish(first, v2Revision),
-
     () => publish(second, v2Revision),
   );
 

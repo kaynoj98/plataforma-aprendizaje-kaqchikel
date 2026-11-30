@@ -29,6 +29,11 @@ import {
   assessmentValidationQuerySchema,
 } from "./assessment.schemas.js";
 import { publishAssessmentSchema } from "./assessment.publish-schema.js";
+import { createAssessmentVersion } from "./assessment.controller.js";
+import {
+  createAssessmentVersionSchema,
+  createAssessmentVersionQuerySchema,
+} from "./assessment.version-schema.js";
 
 export function createAdminAssessmentRouter(
   config: NodeJS.ProcessEnv = process.env,
@@ -115,6 +120,17 @@ export function createAdminAssessmentRouter(
     validateQuery(assessmentValidationQuerySchema),
     validateBody(publishAssessmentSchema),
     publishOfficialAssessment,
+  );
+  router.post(
+    "/assessments/:id/versions",
+    privateResponse,
+    requireAssessmentOrigin,
+    authenticate,
+    authorize(Role.ADMIN),
+    validateParams(assessmentIdParamsSchema),
+    validateQuery(createAssessmentVersionQuerySchema),
+    validateBody(createAssessmentVersionSchema),
+    createAssessmentVersion,
   );
   return router;
 }

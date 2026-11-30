@@ -9,6 +9,8 @@ import type {
 import { validateStoredPublication } from "./assessment.publish-validation.js";
 import { publishAssessment } from "./assessment.publish-repository.js";
 import type { PublishAssessmentInput } from "./assessment.publish-schema.js";
+import { createAssessmentVersion } from "./assessment.version-repository.js";
+import type { CreateAssessmentVersionInput } from "./assessment.version-schema.js";
 
 function pagination(totalItems: number, query: AssessmentDetailQuery) {
   return {
@@ -272,6 +274,38 @@ export const assessmentService = {
         500,
         "ASSESSMENT_PUBLICATION_FAILED",
         "No fue posible publicar la evaluación.",
+      );
+    }
+  },
+  async createVersion(
+    id: string,
+    actorId: string,
+    input: CreateAssessmentVersionInput,
+  ) {
+    try {
+      return await createAssessmentVersion(id, actorId, input);
+    } catch (error) {
+      if (error instanceof AppError) {
+        throw error;
+      }
+
+      if (
+        error !== null &&
+        typeof error === "object" &&
+        "code" in error &&
+        ["P2002", "P2034", "P2025"].includes(String(error.code))
+      ) {
+        throw new AppError(
+          409,
+          "ASSESSMENT_VERSION_CONFLICT",
+          "La evaluación o sus versiones cambiaron. Consulta su estado antes de reintentar.",
+        );
+      }
+
+      throw new AppError(
+        500,
+        "ASSESSMENT_VERSION_CREATE_FAILED",
+        "No fue posible crear la nueva versión.",
       );
     }
   },

@@ -1,8 +1,6 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-
-import { authorizeRun } from "./authorization.js";
-
+import { authorizeRun, type PublicationRunMode } from "./authorization.js";
 import {
   makePlan,
   journal,
@@ -10,9 +8,7 @@ import {
   sameInventory,
   type Journal,
 } from "../official-draft/plan.js";
-
 import { withExclusiveMaintenance } from "../official-draft/maintenance.js";
-
 import {
   makePublicationFixtures,
   validatePublicationFixtures,
@@ -23,13 +19,13 @@ type ExecutionContext = {
   plan: ReturnType<typeof makePlan>;
   fixtures: PublicationFixtures;
   log: Journal;
+  mode: PublicationRunMode;
 };
 
 export async function withPublicationRun(
   work: (context: ExecutionContext) => Promise<void>,
 ) {
-  const { runId } = authorizeRun(process.env);
-
+  const { runId, mode } = authorizeRun(process.env);
   const root = resolve(".cache", "official-draft");
 
   return withExclusiveMaintenance(
@@ -51,7 +47,6 @@ export async function withPublicationRun(
       }
 
       const plan = makePlan(runId);
-
       const fixtures = makePublicationFixtures();
 
       validatePublicationFixtures(fixtures);
@@ -60,13 +55,18 @@ export async function withPublicationRun(
 
       try {
         log.state.plannedContent = fixtures.plannedContent;
-
-        log.save("c3-reserved");
+        log.state.diagnostics ??= [];
+        log.state.diagnostics.push({
+          kind: "execution-mode",
+          mode,
+        });
+        log.save(mode === "C4" ? "c4-reserved" : "c3-reserved");
 
         await work({
           plan,
           fixtures,
           log,
+          mode,
         });
 
         // Require evidence before releasing the active lock.
@@ -85,6 +85,77 @@ export async function withPublicationRun(
           throw new Error("OFFICIAL_C3_INCOMPLETE_EVIDENCE");
         }
 
+        if (mode === "C4") {
+          const diagnostics = state.diagnostics ?? [];
+
+          const hasEvidence = (expected: Record<string, unknown>) =>
+            diagnostics.some((diagnostic) =>
+              Object.entries(expected).every(
+                ([key, value]) => Reflect.get(diagnostic, key) === value,
+              ),
+            );
+
+          const requiredEvidence = [
+            {
+              kind: "version-creation-rollback",
+              reachedAudit: true,
+              duplicateRejected: true,
+            },
+
+            {
+              kind: "version-rollback-verification",
+              rollbackVerified: true,
+              databaseUnchanged: true,
+            },
+
+            {
+              kind: "version-creation",
+              configurationPreserved: true,
+              identifiersIndependent: true,
+              rubricsRemapped: true,
+              historicalContentPreserved: true,
+              auditVerified: true,
+            },
+
+            {
+              kind: "version-creation-race",
+              raceVerified: true,
+              historicalIntegrity: true,
+            },
+
+            {
+              kind: "http",
+              scenario: "c4-unpublished-assessment",
+              expected: 409,
+              actual: 409,
+              domainMatches: true,
+            },
+
+            {
+              kind: "http",
+              scenario: "c4-stale-version-creation",
+              expected: 409,
+              actual: 409,
+              domainMatches: true,
+            },
+
+            {
+              kind: "http",
+              scenario: "c4-existing-editable-draft",
+              expected: 409,
+              actual: 409,
+              domainMatches: true,
+            },
+          ];
+
+          if (
+            !requiredEvidence.every(hasEvidence) ||
+            !state.phases.includes("c4-version-scenarios-verified")
+          ) {
+            throw new Error("OFFICIAL_C4_INCOMPLETE_EVIDENCE");
+          }
+        }
+
         assertDelta(state.baseline, state.final, state.owned);
 
         if (!sameInventory(state.baseline, state.historyAfter)) {
@@ -92,10 +163,22 @@ export async function withPublicationRun(
         }
 
         log.save("retained-and-verified");
-      } catch {
-        log.save("c3-manual-reconciliation-required");
+      } catch (error) {
+        if (!log.state.failure) {
+          log.state.failure =
+            error instanceof Error &&
+            /^OFFICIAL_C[34]_[A-Z0-9_]+$/.test(error.message)
+              ? error.message
+              : `${mode}_UNCLASSIFIED_FAILURE`;
+        }
 
-        throw new Error("OFFICIAL_C3_FAILED_REVIEW_MANIFEST_NO_RETRY");
+        log.save(
+          mode === "C4"
+            ? "c4-manual-reconciliation-required"
+            : "c3-manual-reconciliation-required",
+        );
+
+        throw new Error(`OFFICIAL_${mode}_FAILED_REVIEW_MANIFEST_NO_RETRY`);
       }
     },
   );
