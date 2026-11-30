@@ -29,7 +29,17 @@
     "vitest.official-publish.config.ts",
     "tests/assessments.version.test.ts",
     "tests/assessments.archive.test.ts",
-    "tests/official-archive-infrastructure.test.ts"
+    "tests/official-archive-infrastructure.test.ts",
+    "tests/assessments.student-availability.test.ts",
+    "tests/assessments.student-availability.test.ts",
+    "tests/assessments.student-projection.test.ts",
+    "tests/assessments.student-repository.test.ts",
+    "tests/assessments.student-http.test.ts",
+    "tests/official-student-infrastructure.test.ts",
+    "tests/official-student-fixtures.test.ts",
+    "tests/official-student-lifecycle.test.ts",
+    "tests/official-student/**/*.ts",
+    "vitest.official-student.config.ts"
   ],
   "exclude": ["node_modules", "dist"]
 }

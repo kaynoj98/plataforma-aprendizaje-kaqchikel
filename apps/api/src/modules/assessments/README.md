@@ -1,11 +1,12 @@
-# Evaluaciones oficiales ADMIN: A2–C5 (C5 pendiente de integración)
+# Evaluaciones oficiales: ADMIN A2–C5 y consultas estudiantiles D1
 
 ## Estado actual
 
 El backend aislado incluye consultas (A2), creación (B1), edición y vista previa
 de borradores (B2), diagnóstico académico (C2), publicación transaccional (C3)
-y creación de nuevas versiones editables (C4). C5.2–C5.6 añaden archivado con
-motivo obligatorio; C5.7 y el cierre de C5 siguen pendientes de autorización.
+y creación de nuevas versiones editables (C4). C5 incorpora archivado con
+motivo obligatorio y su integración real está completada. D1 incorpora consultas
+estudiantiles, verificadas en ensayo el 30 de noviembre de 2026.
 No incluye frontend ni habilita
 evaluaciones oficiales en la base principal.
 
@@ -22,19 +23,32 @@ evaluaciones oficiales en la base principal.
 
 Contratos: [B1](B1.md), [B2](B2.md), [C2](C2.md), [C3](C3.md) y
 [C4: versionamiento, errores y evidencias](C4.md) y
-[C5: archivado y propuesta de integración](C5.md).
+[C5: archivado e integración](C5.md).
+
+| Operación estudiantil | Ruta (Role.USER) |
+| --- | --- |
+| Listado del curso | GET /api/v1/courses/:courseId/assessments |
+| Detalle disponible | GET /api/v1/assessments/:id |
+
+[D1: contratos, seguridad, evidencias y cierre](D1.md) documenta inscripción,
+jerarquía publicada, disponibilidad, versiones históricas y proyección privada.
+ADMIN no accede a estas rutas; TEACHER con Role.USER conserva permisos de USER.
+Las lecturas académicas D1 usan READ ONLY y RepeatableRead en la misma transacción.
+La autenticación puede revocar sesiones de cuentas inactivas de forma independiente.
+No se implementan todavía inicio, respuestas, entrega ni calificación estudiantil.
 
 C5 acepta exclusivamente expectedRevision y reason (string obligatorio con trim,
 1..1000, sin NUL ni surrogates aislados). Solo permite PUBLISHED → ARCHIVED,
 conserva el puntero, el borrador y todo el historial; incrementa una revisión e
 inserta ASSESSMENT_ARCHIVED con newValues.reason dentro de una transacción.
 No cierra intentos OPEN ni modifica progreso. No implementa desarchivado.
-La protección de nuevos inicios reutiliza el trigger existente; su verificación
-real C5.7 todavía no se ejecutó. No hay endpoints estudiantiles nuevos.
+La protección de nuevos inicios reutiliza el trigger existente y fue verificada
+en la integración real de C5. D1 solo permite consultar una archivada cuando
+existe un intento propio OPEN vigente y se mantiene la autorización académica.
 
 Pruebas sin PostgreSQL: pnpm --filter @kaqchikel/api test:official:archive
-(105 nuevas + 510 anteriores). La conservación y rollback reales quedan
-pendientes; los mocks solo verifican la orquestación y las llamadas realizadas.
+(105 nuevas + 510 anteriores en esa etapa). Los mocks verifican la orquestación;
+la conservación y rollback reales se documentan en el cierre posterior de C5.
 
 C4 exige ADMIN activo, Origin autorizado y expectedRevision. Crea UUID nuevos,
 remapea las rúbricas y conserva la publicación vigente. Borrador, contenido,
@@ -50,7 +64,7 @@ Los 28 registros propios se retienen con credenciales deshabilitadas.
 Véase [el procedimiento C3/C4](../../../tests/official-publish/README.md).
 
 Los apartados siguientes conservan el contrato de lectura A2 y el alcance
-histórico de B1; las limitaciones de esas etapas no describen todo C4.
+histórico de B1; sus limitaciones no describen las etapas posteriores ni D1.
 
 ## Antecedentes A2 y B1
 
@@ -70,19 +84,20 @@ de autenticación en las rutas habilitadas.
 ## Activación
 
 Deshabilitado por defecto: rutas no registradas (404) y ninguna consulta oficial.
-Para A2 se exige conjuntamente NODE_ENV=test,
+Para los routers oficiales ADMIN y USER se exige conjuntamente NODE_ENV=test,
 OFFICIAL_ASSESSMENTS_ENABLED=true, OFFICIAL_TEST_ENV=disposable-development,
 OFFICIAL_TEST_DATABASE_URL con el destino exacto de A1 y DATABASE_URL idéntica.
 Se valida localhost:5433, base kaqchikel_ensayo_20261119_72a1b2c3 y rol
 kaqchikel_ensayo_72a1b2c3; no se admiten parámetros adicionales ni fragmentos.
 Esta restricción intencional no habilita desarrollo normal ni producción.
 
-El ejecutor real sigue siendo vitest.official.config.ts: su setup de A1 hace el
+El ejecutor de lectura A2 es vitest.official.config.ts. D1 utiliza
+vitest.official-student.config.ts y su setup específico. Ambos esperan el
 preflight antes de asignar DATABASE_URL e importar Prisma/app. El flag de activación
 no sustituye ese preflight. No cargar app antes del setup ni usar la URL principal
 como alternativa. No se cambian .env ni credenciales.
 
-## Contratos
+## Contratos históricos de lectura ADMIN A2
 
 Listado: page (1 por defecto), pageSize (20, máximo 100), status opcional
 DRAFT/PUBLISHED/ARCHIVED. Orden creado descendente e id descendente para desempate.
@@ -102,7 +117,7 @@ No se cargan preguntas, rúbricas, intentos, estudiantes, autores ni manifiestos
 404 ASSESSMENT_NOT_FOUND si no existe. Parámetros extra o inválidos: 400.
 Esta vista de configuración no es un editor de preguntas.
 
-## Lecturas y errores
+## Lecturas y errores ADMIN A2
 
 El repositorio usa transacciones READ COMMITTED con SET TRANSACTION READ ONLY
 antes de las consultas. Solo findFirst/findUnique/findMany/count, con select explícito.

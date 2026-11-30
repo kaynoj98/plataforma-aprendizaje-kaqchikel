@@ -3,13 +3,16 @@ import cors from "cors";
 import express from "express";
 import helmet from "helmet";
 import { createAdminAssessmentRouter } from "./modules/assessments/assessment.routes.js";
-
+import { createStudentAssessmentRouter } from "./modules/assessments/assessment.student-routes.js";
 import { env } from "./config/envSchema.js";
 import { errorHandler } from "./middlewares/error-handler.js";
 import { notFoundHandler } from "./middlewares/not-found.js";
 import { healthRouter } from "./routes/health.routes.js";
 import { activityRouter } from "./modules/activities/activity.routes.js";
-import { adminEnrollmentRouter, enrollmentRouter } from "./modules/enrollments/enrollment.routes.js";
+import {
+  adminEnrollmentRouter,
+  enrollmentRouter,
+} from "./modules/enrollments/enrollment.routes.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
 import { adminUserRouter, userRouter } from "./modules/users/user.routes.js";
 import {
@@ -28,8 +31,10 @@ import { adminContentBlockRouter } from "./modules/content-blocks/content-block.
 import { adminMediaRouter, mediaRouter } from "./modules/media/media.routes.js";
 
 import {
-  adminVocabularyRouter, publicVocabularyRouter,
-  adminLessonVocabularyRouter, lessonVocabularyRouter,
+  adminVocabularyRouter,
+  publicVocabularyRouter,
+  adminLessonVocabularyRouter,
+  lessonVocabularyRouter,
 } from "./modules/vocabulary/vocabulary.routes.js";
 
 export const app = express();
@@ -51,6 +56,7 @@ app.use(cookieParser());
 
 app.use("/api/v1/health", healthRouter);
 app.use("/api/v1/admin", createAdminAssessmentRouter());
+app.use("/api/v1", createStudentAssessmentRouter());
 app.use("/api/v1/enrollments", enrollmentRouter);
 app.use("/api/v1/admin", adminEnrollmentRouter);
 app.use("/api/v1/auth", authRouter);
