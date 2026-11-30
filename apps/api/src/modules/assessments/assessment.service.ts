@@ -7,6 +7,8 @@ import type {
   CreateAssessmentInput,
 } from "./assessment.schemas.js";
 import { validateStoredPublication } from "./assessment.publish-validation.js";
+import { publishAssessment } from "./assessment.publish-repository.js";
+import type { PublishAssessmentInput } from "./assessment.publish-schema.js";
 
 function pagination(totalItems: number, query: AssessmentDetailQuery) {
   return {
@@ -237,5 +239,40 @@ export const assessmentService = {
         versionsPagination: pagination(result.totalItems, query),
       };
     });
+  },
+
+  async publish(id: string, actorId: string, input: PublishAssessmentInput) {
+    try {
+      return await publishAssessment(id, actorId, input);
+    } catch (error) {
+      // Preserve controlled domain errors.
+
+      if (error instanceof AppError) {
+        throw error;
+      }
+
+      // Translate known database conflicts.
+
+      if (
+        error &&
+        typeof error === "object" &&
+        "code" in error &&
+        ["P2002", "P2034", "P2025"].includes(String(error.code))
+      ) {
+        throw new AppError(
+          409,
+          "ASSESSMENT_PUBLICATION_CONFLICT",
+          "No fue posible completar la publicación debido a un conflicto. Consulta la evaluación antes de reintentar.",
+        );
+      }
+
+      // Never expose internal database diagnostics.
+
+      throw new AppError(
+        500,
+        "ASSESSMENT_PUBLICATION_FAILED",
+        "No fue posible publicar la evaluación.",
+      );
+    }
   },
 };

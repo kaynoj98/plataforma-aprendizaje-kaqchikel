@@ -1,10 +1,17 @@
 import { Client } from "pg";
-import { readConfig, verifyDestination } from "../official-support/isolation.js";
+import {
+  readConfig,
+  verifyDestination,
+} from "../official-support/isolation.js";
 
 export const authorization = "B3_EDIT_RETAIN_SYNTHETIC_AND_AUDIT";
 export function authorizeRun(env: NodeJS.ProcessEnv) {
-  if (env.OFFICIAL_B3_WRITE_AUTHORIZATION !== authorization ||
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(env.OFFICIAL_B3_RUN_ID ?? "")) {
+  if (
+    env.OFFICIAL_B3_WRITE_AUTHORIZATION !== authorization ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      env.OFFICIAL_B3_RUN_ID ?? "",
+    )
+  ) {
     throw new Error("OFFICIAL_B3_NOT_AUTHORIZED");
   }
   return { url: readConfig(env), runId: env.OFFICIAL_B3_RUN_ID! };
@@ -12,9 +19,20 @@ export function authorizeRun(env: NodeJS.ProcessEnv) {
 
 export async function preflight(env: NodeJS.ProcessEnv) {
   const config = authorizeRun(env);
-  await verifyDestination(config.url);
-  const client = new Client({ connectionString: config.url, connectionTimeoutMillis: 5000,
-    options: "-c default_transaction_read_only=on -c statement_timeout=5000" });
+
+  await verifyWritePrivileges(config.url);
+
+  return config;
+}
+
+export async function verifyWritePrivileges(url: string) {
+  await verifyDestination(url);
+
+  const client = new Client({
+    connectionString: url,
+    connectionTimeoutMillis: 5000,
+    options: "-c default_transaction_read_only=on -c statement_timeout=5000",
+  });
   try {
     await client.connect();
     const result = await client.query<{ allowed: boolean }>(`
@@ -41,8 +59,9 @@ export async function preflight(env: NodeJS.ProcessEnv) {
       AS allowed
     `);
     if (result.rows[0]?.allowed !== true) throw new Error("permissions");
-  } catch { throw new Error("OFFICIAL_B3_PRIVILEGES_FAILED_NO_GRANTS"); }
-  finally { await client.end().catch(() => undefined); }
-  return config;
+  } catch {
+    throw new Error("OFFICIAL_B3_PRIVILEGES_FAILED_NO_GRANTS");
+  } finally {
+    await client.end().catch(() => undefined);
+  }
 }
-

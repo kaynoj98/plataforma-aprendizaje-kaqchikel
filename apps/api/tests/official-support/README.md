@@ -92,3 +92,14 @@ impide cargar la suite. Si falta la variable en Codex, no ejecutar desde Codex n
 copiar credenciales al chat: usar la sesión del propietario. Compartir únicamente
 el resumen de pruebas y, si falla, la fase saneada. No ejecutar el comando general
 de integración ni modificar permisos o contraseñas para hacer aprobar esta suite.
+
+### Actualización de identidad — 29/11/2026
+
+Docker reasignó la dirección interna del contenedor PostgreSQL
+de 172.19.0.3 a 172.19.0.2.
+
+La nueva identidad fue verificada mediante consultas de solo lectura,
+incluyendo la base de datos, usuario, versión de PostgreSQL,
+checksum de la migración oficial y conservación de los fixtures históricos.
+
+La validación estricta de identidad permanece habilitada.

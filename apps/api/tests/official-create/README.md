@@ -15,7 +15,7 @@ de pruebas la URL oficial verificada. No se escribe .env.
 
 Destino único: localhost:5433/kaqchikel_ensayo_20261119_72a1b2c3,
 rol kaqchikel_ensayo_72a1b2c3. Se conservan las verificaciones A1 de dirección interna
-172.19.0.3, puerto 5432, versión 180004, identidad de usuario/session_user, ausencia
+172.19.0.2, puerto 5432, versión 180004, identidad de usuario/session_user, ausencia
 de pertenencia a roles privilegiados, recuperación desactivada y checksum de la
 migración 20261119090000_add_official_assessments.
 No se añaden lecturas de pg_control_system ni privilegios para realizarlas.

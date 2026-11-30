@@ -8,6 +8,7 @@ import type {
 import { AppError } from "../../errors/app-error.js";
 import { assessmentService } from "./assessment.service.js";
 import type { EditDraftInput } from "./assessment.draft-schema.js";
+import type { PublishAssessmentInput } from "./assessment.publish-schema.js";
 
 export const replaceAssessmentDraft: RequestHandler = async (req, res) => {
   if (!req.auth)
@@ -84,6 +85,27 @@ export const getAssessmentValidation: RequestHandler = async (req, res) => {
   };
 
   const result = await assessmentService.validation(id);
+
+  res.status(200).json({
+    success: true,
+    data: result,
+  });
+};
+
+export const publishOfficialAssessment: RequestHandler = async (req, res) => {
+  if (!req.auth) {
+    throw new AppError(401, "AUTHENTICATION_REQUIRED", "Debes iniciar sesión.");
+  }
+
+  const { id } = req.validatedParams as {
+    id: string;
+  };
+
+  const result = await assessmentService.publish(
+    id,
+    req.auth.user.id,
+    req.body as PublishAssessmentInput,
+  );
 
   res.status(200).json({
     success: true,
