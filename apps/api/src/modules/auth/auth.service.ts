@@ -15,7 +15,7 @@ import type {
   ResetPasswordInput,
   VerifyEmailInput,
 } from "./auth.schemas.js";
-import type { AuthContext } from "./auth.types.js";
+import type { AuthContext, PublicUser } from "./auth.types.js";
 
 function isUniqueConstraintError(error: unknown): boolean {
   return (
@@ -339,17 +339,26 @@ export const authService = {
       userAgent: metadata.userAgent,
     });
 
-    const { passwordHash: _passwordHash, ...publicUser } = user;
+    const publicUser: PublicUser = {
+      id: user.id,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      email: user.email,
+      role: user.role,
+      profileType: user.profileType,
+      status: user.status,
+      emailVerifiedAt: user.emailVerifiedAt,
+      lastLoginAt: new Date(),
+      createdAt: user.createdAt,
+      updatedAt: user.updatedAt,
+    };
 
     return {
       sessionToken,
       sessionId: session.id,
       expiresAt: session.expiresAt,
 
-      user: {
-        ...publicUser,
-        lastLoginAt: new Date(),
-      },
+      user: publicUser,
     };
   },
 

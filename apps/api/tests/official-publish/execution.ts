@@ -15,19 +15,26 @@ import {
   validatePublicationFixtures,
   type PublicationFixtures,
 } from "./fixtures.js";
+import {
+  reservePublicationCredentials,
+  type ReservedPublicationCredentials,
+} from "./credential-plan.js";
+import { safePublicationFailure } from "./failure-diagnostic.js";
 
 type ExecutionContext = {
-  plan: ReturnType<typeof makePlan>;
+  plan: Readonly<ReturnType<typeof makePlan>>;
   fixtures: PublicationFixtures;
   log: Journal;
   mode: PublicationRunMode;
+  reservedCredentials: ReservedPublicationCredentials;
 };
 
 export async function withPublicationRun(
   work: (context: ExecutionContext) => Promise<void>,
+
+  root = resolve(".cache", "official-draft"),
 ) {
   const { runId, mode } = authorizeRun(process.env);
-  const root = resolve(".cache", "official-draft");
 
   return withExclusiveMaintenance(
     root,
@@ -47,7 +54,8 @@ export async function withPublicationRun(
         throw new Error("OFFICIAL_C3_RUN_ID_ALREADY_USED");
       }
 
-      const plan = makePlan(runId);
+      const plan = Object.freeze(makePlan(runId));
+      const reservedCredentials = reservePublicationCredentials(mode, plan);
       const fixtures = makePublicationFixtures();
 
       validatePublicationFixtures(fixtures);
@@ -68,6 +76,7 @@ export async function withPublicationRun(
           fixtures,
           log,
           mode,
+          reservedCredentials,
         });
 
         // Require evidence before releasing the active lock.
@@ -75,6 +84,7 @@ export async function withPublicationRun(
         const state = log.state;
 
         if (
+          state.failure !== undefined ||
           !state.rollback ||
           !state.persistence ||
           !state.raceVerified ||
@@ -166,18 +176,21 @@ export async function withPublicationRun(
 
         log.save("retained-and-verified");
       } catch (error) {
-        if (!log.state.failure) {
-          log.state.failure =
-            error instanceof Error &&
-            /^OFFICIAL_C[345]_[A-Z0-9_]+$/.test(error.message)
-              ? error.message
-              : `${mode}_UNCLASSIFIED_FAILURE`;
+        log.state.failure ??= safePublicationFailure(mode, error);
+
+        try {
+          log.save(mode.toLowerCase() + "-manual-reconciliation-required");
+        } catch {
+          log.state.diagnostics ??= [];
+
+          log.state.diagnostics.push({
+            kind: "publication-journal-failure",
+
+            code: "OFFICIAL_PUBLICATION_RECONCILIATION_SAVE_FAILED",
+          });
         }
 
-        log.save(
-          mode.toLowerCase() + "-manual-reconciliation-required",
-        );
-
+        // eslint-disable-next-line preserve-caught-error -- No adjuntar excepciones internas al error público de ejecución.
         throw new Error(`OFFICIAL_${mode}_FAILED_REVIEW_MANIFEST_NO_RETRY`);
       }
     },

@@ -1,4 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  beforeAll,
+  beforeEach,
+  afterEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { createAssessmentVersionSchema } from "../src/modules/assessments/assessment.version-schema.js";
 import { clonePublishedVersion } from "../src/modules/assessments/assessment.version-cloner.js";
 import {
@@ -66,6 +74,46 @@ vi.mock("../src/config/env.js", () => ({
     MEDIA_MAX_UPLOAD_MB: 1,
   },
 }));
+
+// D2.6: protección de las pruebas históricas simuladas.
+
+const connectionGuard = vi.hoisted(() => ({
+  attempts: 0,
+}));
+
+vi.mock("@prisma/adapter-pg", () => {
+  connectionGuard.attempts += 1;
+
+  throw new Error(
+    "TEST_ISOLATION_VIOLATION: " + "El adaptador PostgreSQL no está permitido.",
+  );
+});
+
+vi.mock("pg", () => {
+  connectionGuard.attempts += 1;
+
+  throw new Error(
+    "TEST_ISOLATION_VIOLATION: " +
+      "El acceso directo a PostgreSQL no está permitido.",
+  );
+});
+
+afterEach(() => {
+  expect(connectionGuard.attempts).toBe(0);
+});
+
+beforeAll(async () => {
+  const { prisma } = await import("../src/lib/prisma.js");
+
+  if (
+    !vi.isMockFunction(prisma.$transaction) ||
+    prisma.$transaction !== versionMocks.transaction
+  ) {
+    throw new Error(
+      "TEST_ISOLATION_VIOLATION: " + "Prisma no está correctamente simulado.",
+    );
+  }
+});
 
 describe("C4 - assessment version request schema", () => {
   it.each([1, 6, 2147483646])(

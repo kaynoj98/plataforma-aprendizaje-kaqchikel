@@ -11,9 +11,18 @@ import { createAssessmentSchema } from "../../src/modules/assessments/assessment
 import { createAdminAssessmentRouter } from "../../src/modules/assessments/assessment.routes.js";
 import { authorizeRun } from "./authorization.js";
 import { checked, observe, inventory } from "./database.js";
-import { makePlan, journal, assertDelta, sameInventory, isExpectedRollback, type Journal } from "./plan.js";
+import {
+  makePlan,
+  journal,
+  assertDelta,
+  sameInventory,
+  isExpectedRollback,
+  type Journal,
+} from "./plan.js";
 
-const ensure = (condition: boolean, code: string) => { if (!condition) throw new Error(code); };
+const ensure = (condition: boolean, code: string) => {
+  if (!condition) throw new Error(code);
+};
 async function listen(app: express.Express) {
   const server = createServer(app);
   server.listen(0, "127.0.0.1");
@@ -21,8 +30,10 @@ async function listen(app: express.Express) {
   return server;
 }
 async function close(server: Server | undefined) {
-  if (server?.listening) await new Promise<void>((resolve, reject) =>
-    server.close(error => error ? reject(error) : resolve()));
+  if (server?.listening)
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
 }
 
 // One sequential scenario, no retries: durable journal precedes every potentially ambiguous commit.
@@ -38,14 +49,21 @@ it("B1 real login, negatives, SQL rollback, one HTTP commit, retained audit and 
   let fixtureAttempted = false;
   let stage = "reserve";
   let diagnosticError = false;
-  const errors = vi.spyOn(console, "error").mockImplementation(() => { diagnosticError = true; });
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {
+    diagnosticError = true;
+  });
   try {
     log = journal(plan);
     stage = "baseline";
-    log.state.baseline = await observe(async client => {
+    log.state.baseline = await observe(async (client) => {
       const before = await inventory(client);
-      ensure(sameInventory(before, await inventory(client, log!.state.owned)), "UUID_COLLISION");
-      const prior = await client.query("SELECT id FROM courses WHERE slug=$1", ["official-b1-" + plan.runId]);
+      ensure(
+        sameInventory(before, await inventory(client, log!.state.owned)),
+        "UUID_COLLISION",
+      );
+      const prior = await client.query("SELECT id FROM courses WHERE slug=$1", [
+        "official-b1-" + plan.runId,
+      ]);
       ensure(prior.rowCount === 0, "RUN_ALREADY_IN_DATABASE");
       return before;
     });
@@ -53,30 +71,80 @@ it("B1 real login, negatives, SQL rollback, one HTTP commit, retained audit and 
     log.save("before-fixtures");
     stage = "fixtures";
     fixtureAttempted = true;
-    await checked(async tx => {
-      await tx.user.create({ data: { id: plan.userId, firstName: "Synthetic B1", lastName: plan.runId,
-        email, passwordHash, role: "ADMIN", profileType: "OTHER", status: "ACTIVE", emailVerifiedAt: new Date() },
-        select: { id: true } });
-      await tx.course.create({ data: { id: plan.courseId, title: "Synthetic B1 " + plan.runId,
-        slug: "official-b1-" + plan.runId, description: "Retained official HTTP test",
-        createdById: plan.userId, status: "DRAFT" }, select: { id: true } });
-      await tx.courseLevel.create({ data: { id: plan.levelId, courseId: plan.courseId,
-        title: "Synthetic B1 level", position: 0, status: "DRAFT" }, select: { id: true } });
-      await tx.courseUnit.create({ data: { id: plan.unitId, levelId: plan.levelId,
-        title: "Synthetic B1 unit", position: 0, status: "DRAFT" }, select: { id: true } });
+    await checked(async (tx) => {
+      await tx.user.create({
+        data: {
+          id: plan.userId,
+          firstName: "Synthetic B1",
+          lastName: plan.runId,
+          email,
+          passwordHash,
+          role: "ADMIN",
+          profileType: "OTHER",
+          status: "ACTIVE",
+          emailVerifiedAt: new Date(),
+        },
+        select: { id: true },
+      });
+      await tx.course.create({
+        data: {
+          id: plan.courseId,
+          title: "Synthetic B1 " + plan.runId,
+          slug: "official-b1-" + plan.runId,
+          description: "Retained official HTTP test",
+          createdById: plan.userId,
+          status: "DRAFT",
+        },
+        select: { id: true },
+      });
+      await tx.courseLevel.create({
+        data: {
+          id: plan.levelId,
+          courseId: plan.courseId,
+          title: "Synthetic B1 level",
+          position: 0,
+          status: "DRAFT",
+        },
+        select: { id: true },
+      });
+      await tx.courseUnit.create({
+        data: {
+          id: plan.unitId,
+          levelId: plan.levelId,
+          title: "Synthetic B1 unit",
+          position: 0,
+          status: "DRAFT",
+        },
+        select: { id: true },
+      });
     });
     log.save("fixtures-confirmed");
     const path = "/api/v1/admin/courses/" + plan.courseId + "/assessments";
-    const payload = { scope: "UNIT", levelId: plan.levelId, unitId: plan.unitId,
-      title: "B1 " + plan.runId + " — ä, ë, ï, ö, ü, tz’, ch’, k’, q’, b’, t’" };
+    const payload = {
+      scope: "UNIT",
+      levelId: plan.levelId,
+      unitId: plan.unitId,
+      title: "B1 " + plan.runId + " — ä, ë, ï, ö, ü, tz’, ch’, k’, q’, b’, t’",
+    };
     const { app } = await import("../../src/app.js");
     const guarded = express();
     guarded.use(express.json({ limit: "16kb" }));
     let loginUsed = false;
     guarded.use((req, res, next) => {
-      if (req.method === "POST" && req.path === "/api/v1/auth/login" &&
-        req.body?.email === email && !loginUsed) { loginUsed = true; next(); return; }
-      if (req.method === "POST" && req.path === path) { next(); return; }
+      if (
+        req.method === "POST" &&
+        req.path === "/api/v1/auth/login" &&
+        req.body?.email === email &&
+        !loginUsed
+      ) {
+        loginUsed = true;
+        next();
+        return;
+      }
+      if (req.method === "POST" && req.path === path) {
+        next();
+        return;
+      }
       res.sendStatus(405);
     });
     guarded.use(app);
@@ -84,65 +152,138 @@ it("B1 real login, negatives, SQL rollback, one HTTP commit, retained audit and 
     const agent = request.agent(server);
     stage = "login";
     log.save("before-login");
-    const login = await agent.post("/api/v1/auth/login").send({ email, password }).timeout(10000);
+    const login = await agent
+      .post("/api/v1/auth/login")
+      .send({ email, password })
+      .timeout(10000);
     ensure(login.status === 200 && login.body.success === true, "LOGIN_FAILED");
     // Cookies remain only in Supertest memory. Never include a response in assertions/logs.
     const cookies = login.headers["set-cookie"];
-    ensure(Array.isArray(cookies) && cookies.some((value: string) =>
-      value.startsWith("kaqchikel_session=") && /HttpOnly/i.test(value) && /SameSite=Lax/i.test(value)), "COOKIE");
-    const sessions = await observe(client => client.query<{ id: string }>("SELECT id FROM sessions WHERE user_id=$1::uuid", [plan.userId]));
+    ensure(
+      Array.isArray(cookies) &&
+        cookies.some(
+          (value: string) =>
+            value.startsWith("kaqchikel_session=") &&
+            /HttpOnly/i.test(value) &&
+            /SameSite=Lax/i.test(value),
+        ),
+      "COOKIE",
+    );
+    const sessions = await observe((client) =>
+      client.query<{ id: string }>(
+        "SELECT id FROM sessions WHERE user_id=$1::uuid",
+        [plan.userId],
+      ),
+    );
     ensure(sessions.rows.length === 1, "SESSION_COUNT");
-    log.state.owned.sessions = sessions.rows.map(row => row.id);
+    log.state.owned.sessions = sessions.rows.map((row) => row.id);
     log.save("login-confirmed");
-    password = ""; passwordHash = "";
+    password = "";
+    passwordHash = "";
     stage = "negatives";
-    const beforeNegative = await observe(client => inventory(client));
-    const missing = await request(server).post(path).set("Origin", "http://localhost:3000").send(payload);
+    const beforeNegative = await observe((client) => inventory(client));
+    const missing = await request(server)
+      .post(path)
+      .set("Origin", "http://localhost:3000")
+      .send(payload);
     ensure(missing.status === 401, "MISSING_SESSION");
-    const untrusted = await agent.post(path).set("Origin", "https://untrusted.invalid").send(payload);
+    const untrusted = await agent
+      .post(path)
+      .set("Origin", "https://untrusted.invalid")
+      .send(payload);
     ensure(untrusted.status === 403, "CSRF");
-    const invalid = await agent.post(path).set("Origin", "http://localhost:3000").send({ ...payload, mediaId: plan.userId });
+    const invalid = await agent
+      .post(path)
+      .set("Origin", "http://localhost:3000")
+      .send({ ...payload, mediaId: plan.userId });
     ensure(invalid.status === 400, "INVALID_BODY");
     const off = express();
-    off.use("/api/v1/admin", createAdminAssessmentRouter({ ...process.env, OFFICIAL_ASSESSMENTS_ENABLED: undefined }));
-    off.use((_req, res) => { res.sendStatus(404); });
+    off.use(
+      "/api/v1/admin",
+      createAdminAssessmentRouter({
+        ...process.env,
+        OFFICIAL_ASSESSMENTS_ENABLED: undefined,
+      }),
+    );
+    off.use((_req, res) => {
+      res.sendStatus(404);
+    });
     disabled = await listen(off);
-    ensure((await request(disabled).post(path).send(payload)).status === 404, "DISABLED_MODULE");
-    ensure(sameInventory(beforeNegative, await observe(client => inventory(client))), "NEGATIVE_WRITES");
+    ensure(
+      (await request(disabled).post(path).send(payload)).status === 404,
+      "DISABLED_MODULE",
+    );
+    ensure(
+      sameInventory(
+        beforeNegative,
+        await observe((client) => inventory(client)),
+      ),
+      "NEGATIVE_WRITES",
+    );
     log.save("negatives-verified");
     stage = "repository-rollback";
     // Bypass HTTP/Zod deliberately: the second INSERT violates assessment_versions_check.
     // Production repository's real READ COMMITTED transaction first inserts the Assessment.
     const input = createAssessmentSchema.parse(payload);
-    const beforeRollback = await observe(client => inventory(client));
+    const beforeRollback = await observe((client) => inventory(client));
     let rejected = false;
     try {
       await assessmentRepository.create(plan.courseId, plan.userId, {
-        ...input, opensAt: new Date("2030-01-02T00:00:00Z"), closesAt: new Date("2030-01-01T00:00:00Z"),
+        ...input,
+        opensAt: new Date("2030-01-02T00:00:00Z"),
+        closesAt: new Date("2030-01-01T00:00:00Z"),
       });
     } catch (error) {
       // Prisma adapter-pg may nest PostgreSQL diagnostics; never print the raw error.
       rejected = isExpectedRollback(error);
     }
     ensure(rejected, "EXPECTED_SQLSTATE_AND_CONSTRAINT_NOT_OBSERVED");
-    ensure(sameInventory(beforeRollback, await observe(client => inventory(client))), "PARTIAL_ROLLBACK");
-    log.state.rollback = true; log.save("rollback-verified");
+    ensure(
+      sameInventory(
+        beforeRollback,
+        await observe((client) => inventory(client)),
+      ),
+      "PARTIAL_ROLLBACK",
+    );
+    log.state.rollback = true;
+    log.save("rollback-verified");
     stage = "http-commit";
     log.save("before-http-commit"); // Never retry if interrupted here.
-    const created = await agent.post(path).set("Origin", "http://localhost:3000").send(payload).timeout(10000);
-    ensure(created.status === 201 && created.body.success === true, "CREATE_STATUS");
+    const created = await agent
+      .post(path)
+      .set("Origin", "http://localhost:3000")
+      .send(payload)
+      .timeout(10000);
+    ensure(
+      created.status === 201 && created.body.success === true,
+      "CREATE_STATUS",
+    );
     const data = created.body.data;
-    ensure(typeof data?.id === "string" && typeof data?.draftVersionId === "string", "CREATE_IDS");
+    ensure(
+      typeof data?.id === "string" && typeof data?.draftVersionId === "string",
+      "CREATE_IDS",
+    );
     log.state.owned.assessments = [data.id];
     log.state.owned.assessment_versions = [data.draftVersionId];
     log.save("http-response-recorded");
-    ensure(data.status === "DRAFT" && data.revision === 1 && data.retention === "HIGHEST" &&
-      data.courseId === plan.courseId && data.levelId === plan.levelId && data.unitId === plan.unitId &&
-      data.publishedVersionId === null && data.draftVersion?.number === 1 && data.draftVersion?.sealedAt === null &&
-      Number(data.draftVersion?.passMark) === 70 && data.draftVersion?.maxAttempts === 2, "HTTP_CONTRACT");
+    ensure(
+      data.status === "DRAFT" &&
+        data.revision === 1 &&
+        data.retention === "HIGHEST" &&
+        data.courseId === plan.courseId &&
+        data.levelId === plan.levelId &&
+        data.unitId === plan.unitId &&
+        data.publishedVersionId === null &&
+        data.draftVersion?.number === 1 &&
+        data.draftVersion?.sealedAt === null &&
+        Number(data.draftVersion?.passMark) === 70 &&
+        data.draftVersion?.maxAttempts === 2,
+      "HTTP_CONTRACT",
+    );
     stage = "second-connection-persistence";
-    await observe(async client => {
-      const rows = await client.query<{ valid: boolean }>(`
+    await observe(async (client) => {
+      const rows = await client.query<{ valid: boolean }>(
+        `
         SELECT a.status='DRAFT' AND a.revision=1 AND a.retention='HIGHEST' AND a.scope='UNIT'
           AND a.course_id=$3::uuid AND a.level_id=$4::uuid AND a.unit_id=$5::uuid AND a.author_id=$6::uuid
           AND a.published_version_id IS NULL AND v.number=1 AND v.sealed_at IS NULL
@@ -150,70 +291,138 @@ it("B1 real login, negatives, SQL rollback, one HTTP commit, retained audit and 
           AND v.solution_policy='NEVER' AND v.opens_at IS NULL AND v.closes_at IS NULL AND v.release_at IS NULL AS valid
         FROM assessments a JOIN assessment_versions v ON v.assessment_id=a.id
         WHERE a.id=$1::uuid AND v.id=$2::uuid`,
-      [data.id, data.draftVersionId, plan.courseId, plan.levelId, plan.unitId, plan.userId, payload.title]);
-      ensure(rows.rows.length === 1 && rows.rows[0]?.valid === true, "PERSISTENCE");
-      const audit = await client.query<{ id: string; valid: boolean }>(`
+        [
+          data.id,
+          data.draftVersionId,
+          plan.courseId,
+          plan.levelId,
+          plan.unitId,
+          plan.userId,
+          payload.title,
+        ],
+      );
+      ensure(
+        rows.rows.length === 1 && rows.rows[0]?.valid === true,
+        "PERSISTENCE",
+      );
+      const audit = await client.query<{ id: string; valid: boolean }>(
+        `
         SELECT id, action='ASSESSMENT_CREATED' AND entity_type='Assessment'
           AND new_values->>'draftVersionId'=$3 AND new_values->>'courseId'=$4 AS valid
         FROM audit_logs WHERE entity_id=$1::uuid AND actor_user_id=$2::uuid`,
-      [data.id, plan.userId, data.draftVersionId, plan.courseId]);
+        [data.id, plan.userId, data.draftVersionId, plan.courseId],
+      );
       ensure(audit.rows.length === 1 && audit.rows[0]?.valid === true, "AUDIT");
-      log!.state.owned.audit_logs = audit.rows.map(row => row.id);
+      log!.state.owned.audit_logs = audit.rows.map((row) => row.id);
       // Whole-inventory comparison below detects any extra question, attempt, submission, or relation.
       const after = await inventory(client);
       assertDelta(log!.state.baseline!, after, log!.state.owned);
-      ensure(sameInventory(log!.state.baseline!, await inventory(client, log!.state.owned)), "HISTORY_CHANGED");
+      ensure(
+        sameInventory(
+          log!.state.baseline!,
+          await inventory(client, log!.state.owned),
+        ),
+        "HISTORY_CHANGED",
+      );
     });
-    log.state.persistence = true; log.save("persisted-and-audit-recorded");
+    log.state.persistence = true;
+    log.save("persisted-and-audit-recorded");
     ensure(!diagnosticError, "UNEXPECTED_SERVER_ERROR");
   } catch {
     failed = true;
     if (log) log.save("failed-at-" + stage + "-manual-reconciliation-required");
   } finally {
-    password = ""; passwordHash = "";
+    // eslint-disable-next-line no-useless-assignment -- Limpieza intencional de la referencia a la credencial sintética.
+    password = "";
+    passwordHash = "";
+
     try {
-      await close(server); await close(disabled);
+      await close(server);
+      await close(disabled);
       // Security finalization only; no deletion or academic/audit updates, even on failure.
       if (log && fixtureAttempted) {
-        const sessionIds = await observe(client => client.query<{ id: string }>(
-          "SELECT id FROM sessions WHERE user_id=$1::uuid", [plan.userId]));
-        if (!failed && (sessionIds.rows.length !== 1 ||
-          sessionIds.rows[0]?.id !== log.state.owned.sessions?.[0])) {
+        const sessionIds = await observe((client) =>
+          client.query<{ id: string }>(
+            "SELECT id FROM sessions WHERE user_id=$1::uuid",
+            [plan.userId],
+          ),
+        );
+        if (
+          !failed &&
+          (sessionIds.rows.length !== 1 ||
+            sessionIds.rows[0]?.id !== log.state.owned.sessions?.[0])
+        ) {
           failed = true;
           log.save("unexpected-owned-session-manual-reconciliation-required");
         }
-        log.state.owned.sessions = sessionIds.rows.map(row => row.id); log.save();
-        const disabledHash = await argon2.hash(randomBytes(48).toString("hex"), { type: argon2.argon2id });
-        await checked(async tx => {
-          const user = await tx.user.findUnique({ where: { id: plan.userId }, select: { email: true, lastName: true } });
+        log.state.owned.sessions = sessionIds.rows.map((row) => row.id);
+        log.save();
+        const disabledHash = await argon2.hash(
+          randomBytes(48).toString("hex"),
+          { type: argon2.argon2id },
+        );
+        await checked(async (tx) => {
+          const user = await tx.user.findUnique({
+            where: { id: plan.userId },
+            select: { email: true, lastName: true },
+          });
           if (!user) return; // Fixture transaction may have rolled back.
-          ensure(user.email === email && user.lastName === plan.runId, "AUTHOR_OWNERSHIP");
-          await tx.user.update({ where: { id: plan.userId },
-            data: { status: "DISABLED", disabledAt: new Date(), passwordHash: disabledHash }, select: { id: true } });
-          await tx.session.updateMany({ where: { userId: plan.userId, id: { in: log!.state.owned.sessions } },
-            data: { revokedAt: new Date() } });
+          ensure(
+            user.email === email && user.lastName === plan.runId,
+            "AUTHOR_OWNERSHIP",
+          );
+          await tx.user.update({
+            where: { id: plan.userId },
+            data: {
+              status: "DISABLED",
+              disabledAt: new Date(),
+              passwordHash: disabledHash,
+            },
+            select: { id: true },
+          });
+          await tx.session.updateMany({
+            where: {
+              userId: plan.userId,
+              id: { in: log!.state.owned.sessions },
+            },
+            data: { revokedAt: new Date() },
+          });
         });
-        await observe(async client => {
-          const state = await client.query<{ valid: boolean }>(`
+        await observe(async (client) => {
+          const state = await client.query<{ valid: boolean }>(
+            `
             SELECT status='DISABLED' AND disabled_at IS NOT NULL
               AND NOT EXISTS(SELECT 1 FROM sessions WHERE user_id=$1::uuid AND revoked_at IS NULL) AS valid
-            FROM users WHERE id=$1::uuid`, [plan.userId]);
-          log!.state.credentialsDisabled = state.rows.length === 1 && state.rows[0]?.valid === true;
+            FROM users WHERE id=$1::uuid`,
+            [plan.userId],
+          );
+          log!.state.credentialsDisabled =
+            state.rows.length === 1 && state.rows[0]?.valid === true;
           if (!failed) {
             ensure(log!.state.credentialsDisabled, "CREDENTIAL_FINALIZATION");
             log!.state.final = await inventory(client);
             log!.state.historyAfter = await inventory(client, log!.state.owned);
-            assertDelta(log!.state.baseline!, log!.state.final, log!.state.owned);
-            ensure(sameInventory(log!.state.baseline!, log!.state.historyAfter), "FINAL_HISTORY_CHANGED");
+            assertDelta(
+              log!.state.baseline!,
+              log!.state.final,
+              log!.state.owned,
+            );
+            ensure(
+              sameInventory(log!.state.baseline!, log!.state.historyAfter),
+              "FINAL_HISTORY_CHANGED",
+            );
           }
         });
-        log.save(failed ? "manual-reconciliation-required" : "retained-and-verified");
+        log.save(
+          failed ? "manual-reconciliation-required" : "retained-and-verified",
+        );
       }
     } catch {
       failed = true;
       if (log) log.save("finalization-failed-manual-reconciliation-required");
     } finally {
-      await prisma.$disconnect(); errors.mockRestore();
+      await prisma.$disconnect();
+      errors.mockRestore();
     }
   }
   if (failed) throw new Error("OFFICIAL_B1_FAILED_REVIEW_MANIFEST_NO_RETRY");

@@ -4,10 +4,11 @@ import {
   readFileSync,
   writeFileSync,
   existsSync,
+  unlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeFixtures, validateFixtures } from "./official-draft/fixtures.js";
 import { editDraftSchema } from "../src/modules/assessments/assessment.draft-schema.js";
 import {
@@ -24,6 +25,58 @@ import {
 } from "./official-draft/reconciliation.js";
 import { journal, makePlan } from "./official-draft/plan.js";
 import { withExclusiveMaintenance } from "./official-draft/maintenance.js";
+
+// D2.6: defensa adicional de infraestructura simulada.
+
+const connectionGuard = vi.hoisted(() => ({
+  attempts: 0,
+}));
+
+vi.mock("@prisma/adapter-pg", () => {
+  connectionGuard.attempts += 1;
+
+  throw new Error(
+    "TEST_ISOLATION_VIOLATION: " +
+      "El adaptador PostgreSQL no está permitido " +
+      "en pruebas simuladas de infraestructura.",
+  );
+});
+
+vi.mock("../src/lib/prisma.js", () => {
+  connectionGuard.attempts += 1;
+
+  throw new Error(
+    "TEST_ISOLATION_VIOLATION: " + "Esta suite no debe inicializar Prisma.",
+  );
+});
+
+vi.mock("pg", () => {
+  class ForbiddenConnection {
+    constructor() {
+      connectionGuard.attempts += 1;
+
+      throw new Error(
+        "TEST_ISOLATION_VIOLATION: " +
+          "Las pruebas de reparación no deben " +
+          "construir clientes PostgreSQL.",
+      );
+    }
+  }
+
+  return {
+    Client: ForbiddenConnection,
+    Pool: ForbiddenConnection,
+
+    default: {
+      Client: ForbiddenConnection,
+      Pool: ForbiddenConnection,
+    },
+  };
+});
+
+afterEach(() => {
+  expect(connectionGuard.attempts).toBe(0);
+});
 
 describe("real shared B3 payload constructors", () => {
   it.each([
@@ -267,6 +320,95 @@ describe("B3 shared maintenance lock", () => {
         throw new Error("CONTROLLED_FAILURE");
       }),
     ).rejects.toThrow("CONTROLLED_FAILURE");
+
+    expect(existsSync(lease)).toBe(false);
+  });
+
+  it("returns the original maintenance result", async () => {
+    const { root } = sandbox();
+
+    const result = { completed: true, count: 7 };
+
+    const received = await withExclusiveMaintenance(root, async () => result);
+
+    expect(received).toBe(result);
+    expect(existsSync(root + ".maintenance.lock")).toBe(false);
+  });
+
+  it("preserves the identity of the original operation error", async () => {
+    const { root } = sandbox();
+
+    const original = new Error("SYNTHETIC_OPERATION_FAILURE");
+
+    await expect(
+      withExclusiveMaintenance(root, async () => {
+        throw original;
+      }),
+    ).rejects.toBe(original);
+
+    expect(existsSync(root + ".maintenance.lock")).toBe(false);
+  });
+
+  it("preserves a replacement lock after successful work", async () => {
+    const { root } = sandbox();
+    const lease = root + ".maintenance.lock";
+
+    await expect(
+      withExclusiveMaintenance(root, async () => {
+        writeFileSync(lease, "different-synthetic-owner");
+
+        return "completed";
+      }),
+    ).rejects.toThrow("B3_MAINTENANCE_OWNERSHIP_CHANGED");
+
+    expect(readFileSync(lease, "utf8")).toBe("different-synthetic-owner");
+  });
+
+  it("preserves both operation and maintenance cleanup failures", async () => {
+    const { root } = sandbox();
+    const lease = root + ".maintenance.lock";
+
+    const primary = new Error("SYNTHETIC_PRIMARY_FAILURE");
+
+    const failure: unknown = await withExclusiveMaintenance(root, async () => {
+      writeFileSync(lease, "different-synthetic-owner");
+
+      throw primary;
+    }).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(AggregateError);
+
+    if (!(failure instanceof AggregateError)) {
+      throw new Error("Expected AggregateError");
+    }
+
+    expect(failure.message).toBe("OFFICIAL_WORK_AND_CLEANUP_FAILED");
+
+    expect(failure.errors).toHaveLength(2);
+    expect(failure.errors[0]).toBe(primary);
+
+    expect(failure.errors[1]).toMatchObject({
+      message: "B3_MAINTENANCE_OWNERSHIP_CHANGED",
+    });
+
+    expect(failure.cause).toBe(primary);
+
+    expect(readFileSync(lease, "utf8")).toBe("different-synthetic-owner");
+  });
+
+  it("reports a missing maintenance lock as a cleanup failure", async () => {
+    const { root } = sandbox();
+    const lease = root + ".maintenance.lock";
+
+    await expect(
+      withExclusiveMaintenance(root, async () => {
+        unlinkSync(lease);
+
+        return "completed";
+      }),
+    ).rejects.toMatchObject({
+      code: "ENOENT",
+    });
 
     expect(existsSync(lease)).toBe(false);
   });

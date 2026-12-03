@@ -3,7 +3,8 @@ import { z } from "zod";
 
 export const writingKey = (text: string) => text.normalize("NFC").trim();
 // PostgreSQL text requires Unicode scalar values and excludes U+0000.
-const storable = (s: string) => !/[\u0000\uD800-\uDFFF]/u.test(s);
+const storable = (s: string) =>
+  !s.includes("\u0000") && !/[\uD800-\uDFFF]/u.test(s);
 export const writtenChoice = z
   .object({
     questionId: z.uuid(),

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -57,23 +58,42 @@ export function assertDelta(before: Inventory, after: Inventory, owned: Owned) {
     throw new Error("OFFICIAL_B3_UNEXPECTED_INVENTORY_DELTA");
   }
 }
+
 export function journal(
   plan: ReturnType<typeof makePlan>,
   root = resolve(".cache", "official-draft"),
 ) {
+  if (existsSync(resolve(root) + ".closure-in-progress")) {
+    throw new Error("OFFICIAL_B3_RECONCILIATION_REQUIRED");
+  }
+
   mkdirSync(root, { recursive: true });
-  // An interrupted run blocks even a different run UUID until explicit manual reconciliation.
-  for (const entry of readdirSync(root, { withFileTypes: true })) {
-    if (!entry.isDirectory())
+
+  // An interrupted run blocks even a different run UUID
+  // until explicit manual reconciliation.
+
+  for (const entry of readdirSync(root, {
+    withFileTypes: true,
+  })) {
+    if (!entry.isDirectory()) {
       throw new Error("OFFICIAL_B3_UNREVIEWED_JOURNAL_ENTRY");
+    }
 
     const previous = JSON.parse(
       readFileSync(resolve(root, entry.name, "manifest.json"), "utf8"),
-    ) as { phase?: string };
+    ) as {
+      phase?: string;
+      failure?: unknown;
+    };
 
     const previousDirectory = resolve(root, entry.name);
+
+    const completedWithoutFailure =
+      previous.phase === "retained-and-verified" &&
+      previous.failure === undefined;
+
     if (
-      previous.phase !== "retained-and-verified" &&
+      !completedWithoutFailure &&
       !reconciledReceipt(previousDirectory) &&
       !reconciledPublicationReceipt(previousDirectory)
     ) {
@@ -122,14 +142,55 @@ export function journal(
     },
   };
   const file = resolve(dir, "manifest.json");
+
+  const assertActiveLockOwner = (): void => {
+    let owner: string;
+
+    try {
+      owner = readFileSync(lock, "utf8");
+    } catch {
+      throw new Error("OFFICIAL_B3_ACTIVE_LOCK_UNAVAILABLE");
+    }
+
+    if (owner !== plan.runId) {
+      throw new Error("OFFICIAL_B3_ACTIVE_LOCK_OWNERSHIP_CHANGED");
+    }
+  };
+
   const save = (phase = state.phase) => {
-    state.phase = phase;
-    state.phases.push(phase);
-    writeFileSync(file + ".tmp", JSON.stringify(state, null, 2), {
+    const closing = phase === "retained-and-verified";
+
+    if (closing) {
+      if (state.failure !== undefined) {
+        throw new Error("OFFICIAL_B3_TERMINAL_FAILURE_PRESENT");
+      }
+
+      assertActiveLockOwner();
+    }
+
+    const nextState = {
+      ...state,
+      phase,
+      phases: [...state.phases, phase],
+    };
+
+    writeFileSync(file + ".tmp", JSON.stringify(nextState, null, 2), {
       mode: 0o600,
     });
+
     renameSync(file + ".tmp", file);
-    if (phase === "retained-and-verified") unlinkSync(lock);
+
+    // Actualizar la fase únicamente después
+    // de guardar correctamente el manifiesto.
+    state.phase = phase;
+    state.phases.push(phase);
+
+    if (closing) {
+      // No liberar un bloqueo sustituido.
+      assertActiveLockOwner();
+
+      unlinkSync(lock);
+    }
   };
   save();
   return { state, save };

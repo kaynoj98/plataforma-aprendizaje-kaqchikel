@@ -1,6 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Prisma } from "../src/generated/prisma/client.js";
+import { studentAssessmentRepository } from "../src/modules/assessments/assessment.student-repository.js";
+import {
+  studentAssessmentSelect,
+  type StudentAssessmentRow,
+} from "../src/modules/assessments/assessment.student-projection.js";
 
 const mocks = vi.hoisted(() => ({
   transaction: vi.fn(),
@@ -18,35 +22,29 @@ vi.mock("../src/lib/prisma.js", () => ({
   },
 }));
 
-import { studentAssessmentRepository } from "../src/modules/assessments/assessment.student-repository.js";
+vi.mock("@prisma/adapter-pg", () => {
+  throw new Error(
+    "TEST_ISOLATION_VIOLATION: PostgreSQL no está permitido en las pruebas simuladas de repositorio D1.",
+  );
+});
 
-import {
-  studentAssessmentSelect,
-  type StudentAssessmentRow,
-} from "../src/modules/assessments/assessment.student-projection.js";
+vi.mock("pg", () => {
+  throw new Error(
+    "TEST_ISOLATION_VIOLATION: Acceso directo a PostgreSQL no permitido.",
+  );
+});
 
 const userId = "11111111-1111-4111-8111-111111111111";
-
 const courseId = "22222222-2222-4222-8222-222222222222";
-
 const enrollmentId = "33333333-3333-4333-8333-333333333333";
-
 const assessmentId = "44444444-4444-4444-8444-444444444444";
-
 const levelId = "55555555-5555-4555-8555-555555555555";
-
 const unitId = "66666666-6666-4666-8666-666666666666";
-
 const versionId = "77777777-7777-4777-8777-777777777777";
-
 const attemptId = "88888888-8888-4888-8888-888888888888";
-
 const now = new Date("2026-11-30T19:00:00.000Z");
-
 const before = new Date("2026-11-30T18:00:00.000Z");
-
 const after = new Date("2026-11-30T20:00:00.000Z");
-
 const pagination = {
   page: 1,
   pageSize: 20,
@@ -139,6 +137,19 @@ const tx = {
     findFirst: mocks.findFirst,
   },
 };
+
+beforeAll(async () => {
+  const { prisma } = await import("../src/lib/prisma.js");
+
+  if (
+    !vi.isMockFunction(prisma.$transaction) ||
+    prisma.$transaction !== mocks.transaction
+  ) {
+    throw new Error(
+      "TEST_ISOLATION_VIOLATION: Prisma no está correctamente simulado en D1.",
+    );
+  }
+});
 
 beforeEach(() => {
   vi.resetAllMocks();

@@ -1,9 +1,7 @@
 import express from "express";
 import cookieParser from "cookie-parser";
 import request from "supertest";
-
-import { beforeEach, describe, expect, it, vi } from "vitest";
-
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Prisma } from "../src/generated/prisma/client.js";
 import { AppError } from "../src/errors/app-error.js";
 
@@ -45,40 +43,36 @@ vi.mock("../src/lib/prisma.js", () => ({
   },
 }));
 
+vi.mock("@prisma/adapter-pg", () => {
+  throw new Error(
+    "TEST_ISOLATION_VIOLATION: PostgreSQL no está permitido en las pruebas HTTP simuladas de D1.",
+  );
+});
+
+vi.mock("pg", () => {
+  throw new Error(
+    "TEST_ISOLATION_VIOLATION: Acceso directo a PostgreSQL no permitido.",
+  );
+});
+
 import { createStudentAssessmentRouter } from "../src/modules/assessments/assessment.student-routes.js";
-
 import { errorHandler } from "../src/middlewares/error-handler.js";
-
 import { notFoundHandler } from "../src/middlewares/not-found.js";
-
 import type { AuthContext } from "../src/modules/auth/auth.types.js";
-
 import type { StudentAssessmentRow } from "../src/modules/assessments/assessment.student-projection.js";
 
 const userId = "11111111-1111-4111-8111-111111111111";
-
 const otherUserId = "22222222-2222-4222-8222-222222222222";
-
 const courseId = "33333333-3333-4333-8333-333333333333";
-
 const enrollmentId = "44444444-4444-4444-8444-444444444444";
-
 const otherEnrollmentId = "55555555-5555-4555-8555-555555555555";
-
 const assessmentId = "66666666-6666-4666-8666-666666666666";
-
 const versionId = "77777777-7777-4777-8777-777777777777";
-
 const attemptId = "88888888-8888-4888-8888-888888888888";
-
 const levelId = "99999999-9999-4999-8999-999999999999";
-
 const unitId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-
 const now = new Date("2026-11-30T19:00:00.000Z");
-
 const before = new Date("2026-11-30T18:00:00.000Z");
-
 const after = new Date("2026-11-30T20:00:00.000Z");
 
 const trialUrl =
@@ -93,7 +87,6 @@ const config: NodeJS.ProcessEnv = {
 };
 
 const listing = `/api/v1/courses/${courseId}/assessments`;
-
 const detail = `/api/v1/assessments/${assessmentId}`;
 
 function makeAuth(
@@ -210,6 +203,19 @@ function expectNoPrivateFields(value: unknown) {
   }
 }
 
+beforeAll(async () => {
+  const { prisma } = await import("../src/lib/prisma.js");
+
+  if (
+    !vi.isMockFunction(prisma.$transaction) ||
+    prisma.$transaction !== mocks.transaction
+  ) {
+    throw new Error(
+      "TEST_ISOLATION_VIOLATION: Prisma no está correctamente simulado en las pruebas HTTP D1.",
+    );
+  }
+});
+
 beforeEach(() => {
   vi.resetAllMocks();
 
@@ -249,27 +255,29 @@ beforeEach(() => {
   });
 
   mocks.count.mockResolvedValue(1);
-
   mocks.findMany.mockResolvedValue([makeRow()]);
-
   mocks.findFirst.mockResolvedValue(makeRow());
 
+  const makeTransactionClient = () => ({
+    $executeRaw: mocks.execute,
+    $queryRaw: mocks.query,
+
+    enrollment: {
+      findFirst: mocks.enrollment,
+    },
+
+    assessment: {
+      count: mocks.count,
+      findMany: mocks.findMany,
+      findFirst: mocks.findFirst,
+    },
+  });
+
+  type MockTransactionClient = ReturnType<typeof makeTransactionClient>;
+
   mocks.transaction.mockImplementation(
-    async (work: (tx: any) => Promise<unknown>) =>
-      work({
-        $executeRaw: mocks.execute,
-        $queryRaw: mocks.query,
-
-        enrollment: {
-          findFirst: mocks.enrollment,
-        },
-
-        assessment: {
-          count: mocks.count,
-          findMany: mocks.findMany,
-          findFirst: mocks.findFirst,
-        },
-      }),
+    async (work: (tx: MockTransactionClient) => Promise<unknown>) =>
+      work(makeTransactionClient()),
   );
 });
 

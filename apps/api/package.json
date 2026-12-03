@@ -10,6 +10,10 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
+    "lint": "eslint \"src/**/*.ts\" \"tests/**/*.ts\" \"*.ts\" eslint.config.mjs --max-warnings 0",
+    "lint:official": "eslint \"src/modules/assessments/**/*.ts\" \"tests/assessments*.test.ts\" --max-warnings 0",
+    "lint:attempts": "eslint \"src/modules/assessments/assessment.attempt-*.ts\" \"tests/assessments.attempt-*.test.ts\" --max-warnings 0",
+    "lint:fix": "pnpm lint --fix",
     "test": "vitest run",
     "test:watch": "vitest",
     "prisma:format": "prisma format",
@@ -19,6 +23,7 @@
     "prisma:studio": "prisma studio",
     "db:seed": "prisma db seed",
     "typecheck:official-tests": "tsc -p tsconfig.official-tests.json",
+    "typecheck:complementary-tests": "tsc -p tsconfig.complementary-tests.json",
     "test:official:unit": "vitest run tests/official-isolation.test.ts",
     "test:official:http": "vitest run --config vitest.official.config.ts",
     "test:official:mock": "vitest run tests/assessments.admin.test.ts tests/official-isolation.test.ts",
@@ -61,6 +66,7 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
     "@types/cookie-parser": "^1.4.9",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.0",
@@ -69,10 +75,12 @@
     "@types/nodemailer": "^8.0.1",
     "@types/pg": "^8.20.0",
     "@types/supertest": "^6.0.0",
+    "eslint": "10.16.0",
     "prisma": "^7.8.0",
     "supertest": "^7.0.0",
     "tsx": "^4.0.0",
     "typescript": "^5.0.0",
+    "typescript-eslint": "^8.62.1",
     "vitest": "^3.0.0"
   }
 }

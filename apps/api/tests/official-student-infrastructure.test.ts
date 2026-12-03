@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   verifyWritePrivileges: vi.fn(),
@@ -7,6 +7,61 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../tests/official-draft/authorization.js", () => ({
   verifyWritePrivileges: mocks.verifyWritePrivileges,
 }));
+
+// D2.6: defensa adicional contra conexiones reales.
+
+const connectionGuard = vi.hoisted(() => ({
+  attempts: 0,
+}));
+
+vi.mock("pg", () => {
+  class ForbiddenConnection {
+    constructor() {
+      connectionGuard.attempts += 1;
+
+      throw new Error(
+        "TEST_ISOLATION_VIOLATION: " +
+          "No se permite construir clientes PostgreSQL " +
+          "en pruebas simuladas de infraestructura D1.",
+      );
+    }
+  }
+
+  return {
+    Client: ForbiddenConnection,
+    Pool: ForbiddenConnection,
+
+    default: {
+      Client: ForbiddenConnection,
+      Pool: ForbiddenConnection,
+    },
+  };
+});
+
+vi.mock("@prisma/adapter-pg", () => {
+  connectionGuard.attempts += 1;
+
+  throw new Error(
+    "TEST_ISOLATION_VIOLATION: " + "El adaptador PostgreSQL no está permitido.",
+  );
+});
+
+vi.mock("../src/lib/prisma.js", () => {
+  connectionGuard.attempts += 1;
+
+  throw new Error(
+    "TEST_ISOLATION_VIOLATION: " +
+      "La infraestructura simulada no debe cargar Prisma.",
+  );
+});
+
+vi.mock("../src/lib/prisma.js", () => ({
+  prisma: {},
+}));
+
+afterEach(() => {
+  expect(connectionGuard.attempts).toBe(0);
+});
 
 import {
   authorization,

@@ -4,6 +4,7 @@ import express from "express";
 import helmet from "helmet";
 import { createAdminAssessmentRouter } from "./modules/assessments/assessment.routes.js";
 import { createStudentAssessmentRouter } from "./modules/assessments/assessment.student-routes.js";
+import { createAssessmentAttemptRouter } from "./modules/assessments/assessment.attempt-routes.js";
 import { env } from "./config/envSchema.js";
 import { errorHandler } from "./middlewares/error-handler.js";
 import { notFoundHandler } from "./middlewares/not-found.js";
@@ -20,16 +21,13 @@ import {
   courseRouter,
   publicCourseRouter,
 } from "./modules/courses/course.routes.js";
-
 import {
   adminLearningRouter,
   learningRouter,
   publicLessonRouter,
 } from "./modules/learning-structure/learning-structure.routes.js";
-
 import { adminContentBlockRouter } from "./modules/content-blocks/content-block.routes.js";
 import { adminMediaRouter, mediaRouter } from "./modules/media/media.routes.js";
-
 import {
   adminVocabularyRouter,
   publicVocabularyRouter,
@@ -40,15 +38,16 @@ import {
 export const app = express();
 
 app.disable("x-powered-by");
-
 app.use(helmet());
-
 app.use(
   cors({
     origin: env.WEB_ORIGIN,
     credentials: true,
   }),
 );
+
+// D2: procesamiento HTTP aislado de intentos oficiales.
+app.use("/api/v1", createAssessmentAttemptRouter());
 
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: true, limit: "1mb" }));
@@ -74,12 +73,10 @@ app.use("/api/v1/admin", adminLearningRouter);
 app.use("/api/v1/admin", adminContentBlockRouter);
 app.use("/api/v1/media", mediaRouter);
 app.use("/api/v1/admin/media", adminMediaRouter);
-
 app.use("/api/v1/admin/vocabulary", adminVocabularyRouter);
 app.use("/api/v1/vocabulary", publicVocabularyRouter);
 app.use("/api/v1/admin/lessons", adminLessonVocabularyRouter);
 app.use("/api/v1/lessons", lessonVocabularyRouter);
-
 app.use("/api/v1", activityRouter);
 app.use(notFoundHandler);
 app.use(errorHandler);

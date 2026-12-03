@@ -20,11 +20,7 @@ export const userService = {
   },
 
   async updateMe(userId: string, input: UpdateMeInput) {
-    try {
-      return await userRepository.updateMe(userId, input);
-    } catch (error) {
-      throw error;
-    }
+    return userRepository.updateMe(userId, input);
   },
 
   async listUsers(query: ListUsersQuery) {

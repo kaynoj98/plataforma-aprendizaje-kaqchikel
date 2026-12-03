@@ -1,7 +1,15 @@
 import express from "express";
 import cookieParser from "cookie-parser";
 import request from "supertest";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  beforeAll,
+  beforeEach,
+  afterEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { AppError } from "../src/errors/app-error.js";
 import { editDraftSchema } from "../src/modules/assessments/assessment.draft-schema.js";
 
@@ -36,9 +44,44 @@ vi.mock("../src/config/env.js", () => ({
     MEDIA_MAX_UPLOAD_MB: 1,
   },
 }));
+
+vi.mock("../src/config/envSchema.js", () => ({
+  env: {
+    WEB_ORIGIN: "http://localhost:3000",
+  },
+}));
+
 vi.mock("../src/lib/prisma.js", () => ({
   prisma: { $transaction: mocks.transaction },
 }));
+
+// D2.6: protección de las pruebas históricas simuladas.
+
+const connectionGuard = vi.hoisted(() => ({
+  attempts: 0,
+}));
+
+vi.mock("@prisma/adapter-pg", () => {
+  connectionGuard.attempts += 1;
+
+  throw new Error(
+    "TEST_ISOLATION_VIOLATION: " + "El adaptador PostgreSQL no está permitido.",
+  );
+});
+
+vi.mock("pg", () => {
+  connectionGuard.attempts += 1;
+
+  throw new Error(
+    "TEST_ISOLATION_VIOLATION: " +
+      "El acceso directo a PostgreSQL no está permitido.",
+  );
+});
+
+afterEach(() => {
+  expect(connectionGuard.attempts).toBe(0);
+});
+
 import { createAdminAssessmentRouter } from "../src/modules/assessments/assessment.routes.js";
 import { officialAssessmentsEnabled } from "../src/modules/assessments/assessment.config.js";
 import { assessmentListQuerySchema } from "../src/modules/assessments/assessment.schemas.js";
@@ -84,6 +127,19 @@ const row = {
   publishedVersion: null,
   versions: [{ id: "draft", number: 2, title: "ä k’", sealedAt: null }],
 };
+
+beforeAll(async () => {
+  const { prisma } = await import("../src/lib/prisma.js");
+
+  if (
+    !vi.isMockFunction(prisma.$transaction) ||
+    prisma.$transaction !== mocks.transaction
+  ) {
+    throw new Error(
+      "TEST_ISOLATION_VIOLATION: " + "Prisma no está correctamente simulado.",
+    );
+  }
+});
 
 beforeEach(() => {
   vi.clearAllMocks();

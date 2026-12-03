@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -6,7 +6,30 @@ import { tmpdir } from "node:os";
 import { env } from "../src/config/env.js";
 import { practiceAudio } from "../src/services/practice-audio.js";
 
-describe.runIf(process.env.TEST_ACTIVITIES_DB === "1")(
+vi.mock("../src/config/env.js", () => ({
+  env: {
+    FFMPEG_PATH: process.env.TEST_FFMPEG_PATH ?? "ffmpeg",
+    FFPROBE_PATH: process.env.TEST_FFPROBE_PATH ?? "ffprobe",
+  },
+}));
+
+vi.mock("../src/lib/prisma.js", () => {
+  throw new Error(
+    "TEST_ISOLATION_VIOLATION: Prisma no permitido en pruebas de audio.",
+  );
+});
+
+vi.mock("@prisma/adapter-pg", () => {
+  throw new Error(
+    "TEST_ISOLATION_VIOLATION: Adaptador PostgreSQL no permitido.",
+  );
+});
+
+vi.mock("pg", () => {
+  throw new Error("TEST_ISOLATION_VIOLATION: PostgreSQL no permitido.");
+});
+
+describe.runIf(process.env.TEST_PRACTICE_AUDIO === "1")(
   "Procesamiento local de grabaciones",
   () => {
     it.each([

@@ -1,0 +1,22 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "noEmit": true
+  },
+  "include": [
+    "src/**/*.ts",
+    "tests/auth.schemas.test.ts",
+    "tests/auth-user-services.test.ts",
+    "tests/course.schemas.test.ts",
+    "tests/not-found.test.ts",
+    "tests/ordering.test.ts",
+    "tests/practice-audio.test.ts",
+    "tests/slug.test.ts",
+    "tests/token.test.ts",
+    "tests/user.schema.test.ts",
+    "tests/vocabulary.test.ts",
+    "tests/writing.test.ts"
+  ],
+  "exclude": ["node_modules", "dist"]
+}

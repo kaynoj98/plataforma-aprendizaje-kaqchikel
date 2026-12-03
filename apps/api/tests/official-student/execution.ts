@@ -111,17 +111,15 @@ export function evidence(
 
 export async function withStudentRun<T extends StudentFixtures>(
   makeFixtures: (plan: StudentRunPlan) => T,
-
   work: (context: ExecutionContext<T>) => Promise<void>,
-
   finalize: (context: ExecutionContext<T>) => Promise<void>,
   root = resolve(".cache", "official-draft"),
+  beforeClosure?: () => Promise<void>,
 ): Promise<void> {
   const { runId } = authorizeRun(process.env);
 
   // Compartir el directorio y los bloqueos
   // utilizados por B3, C3, C4 y C5.
-
 
   return withExclusiveMaintenance(
     root,
@@ -181,9 +179,7 @@ export async function withStudentRun<T extends StudentFixtures>(
 
         log.state.baseline = await observe(async (client) => {
           const before = await inventory(client);
-
           const withoutPlanned = await inventory(client, plannedOwned);
-
           ensure(sameInventory(before, withoutPlanned), "D1_UUID_COLLISION");
 
           return before;
@@ -201,27 +197,82 @@ export async function withStudentRun<T extends StudentFixtures>(
 
         let workFailed = false;
         let finalizationFailed = false;
+        let journalFailed = false;
+
+        const saveDuringFinalization = (
+          phase: string,
+          operation:
+            | "work-failure"
+            | "before-finalization"
+            | "finalization-failure",
+        ): void => {
+          try {
+            log.save(phase);
+          } catch {
+            journalFailed = true;
+
+            // Conservar el diagnóstico principal si ya existe.
+            log.state.failure ??= "D1_FAILED_JOURNAL";
+
+            log.state.diagnostics ??= [];
+
+            log.state.diagnostics.push({
+              kind: "d1-journal-failure",
+              stage: operation,
+              phase,
+            });
+          }
+        };
+
         try {
           await work(context);
         } catch {
           workFailed = true;
+
           log.state.failure = "D1_FAILED_WORK";
-          log.state.diagnostics!.push({ kind: "d1-failure", stage: "work", phase: log.state.phase });
-          log.save();
+
+          log.state.diagnostics!.push({
+            kind: "d1-failure",
+            stage: "work",
+            phase: log.state.phase,
+          });
+
+          saveDuringFinalization(log.state.phase, "work-failure");
         } finally {
-          // Reserved identities, not potentially mutated work/manifest values, govern cleanup.
+          // La finalización utiliza exclusivamente las
+          // identidades reservadas antes de ejecutar work().
           stage = "finalization";
+
+          saveDuringFinalization(
+            "d1-before-credential-finalization",
+            "before-finalization",
+          );
+
           try {
-            log.save("d1-before-credential-finalization");
-            await finalize({ ...context, plan: reservedPlan, fixtures: reservedFixtures });
+            await finalize({
+              ...context,
+              plan: reservedPlan,
+              fixtures: reservedFixtures,
+            });
           } catch {
             finalizationFailed = true;
+
             log.state.failure ??= "D1_FAILED_FINALIZATION";
-            log.state.diagnostics!.push({ kind: "d1-failure", stage: "finalization", phase: log.state.phase });
-            log.save();
+
+            log.state.diagnostics!.push({
+              kind: "d1-failure",
+              stage: "finalization",
+              phase: log.state.phase,
+            });
+
+            saveDuringFinalization(log.state.phase, "finalization-failure");
           }
         }
-        ensure(!workFailed && !finalizationFailed, "D1_WORK_OR_FINALIZATION_FAILED");
+
+        ensure(
+          !workFailed && !finalizationFailed && !journalFailed,
+          "D1_WORK_OR_FINALIZATION_FAILED",
+        );
 
         // 3. Comprobar que las identidades
         // reservadas no fueron sustituidas.
@@ -265,17 +316,30 @@ export async function withStudentRun<T extends StudentFixtures>(
         ensure(log.state.credentialsDisabled, "D1_CREDENTIALS_NOT_DISABLED");
         const details: Record<string, Record<string, unknown>> = {
           "d1-http": { requests: 54 },
-          "d1-read-only": { academicReads: 32, sameTransaction: true, isolation: "repeatable read" },
+          "d1-read-only": {
+            academicReads: 32,
+            sameTransaction: true,
+            isolation: "repeatable read",
+          },
           "d1-academic-unchanged": { tables: 6, authRevocations: 3 },
           "d1-credentials-disabled": { users: 8, sessions: 10 },
         };
         for (const [kind, fields] of Object.entries(details)) {
-          const entry = diagnostics.find(d => Reflect.get(d, "kind") === kind)!;
-          ensure(Object.entries(fields).every(([key, value]) => Reflect.get(entry, key) === value),
-            "D1_INCOMPLETE_EVIDENCE_DETAILS");
+          const entry = diagnostics.find(
+            (d) => Reflect.get(d, "kind") === kind,
+          )!;
+          ensure(
+            Object.entries(fields).every(
+              ([key, value]) => Reflect.get(entry, key) === value,
+            ),
+            "D1_INCOMPLETE_EVIDENCE_DETAILS",
+          );
         }
         ensure(!log.state.failure, "D1_PENDING_FAILURE");
-        ensure(!log.state.rollback && !log.state.raceVerified, "D1_UNSUPPORTED_EVIDENCE");
+        ensure(
+          !log.state.rollback && !log.state.raceVerified,
+          "D1_UNSUPPORTED_EVIDENCE",
+        );
 
         // 5. Inventario final independiente.
 
@@ -316,6 +380,17 @@ export async function withStudentRun<T extends StudentFixtures>(
 
         log.save("d1-integrity-verified");
 
+        // Completar la limpieza antes de certificar
+        // el cierre de una ejecución HTTP oficial.
+
+        if (beforeClosure) {
+          stage = "cleanup";
+
+          await beforeClosure();
+
+          log.save("d1-http-cleanup-verified");
+        }
+
         // Único punto de cierre exitoso.
         // journal() libera el bloqueo activo.
 
@@ -333,15 +408,23 @@ export async function withStudentRun<T extends StudentFixtures>(
         // Partial fixtures are reported, never accepted as a successful exact delta.
         if (log.state.baseline) {
           try {
-            if (!log.state.final || !log.state.historyAfter) await observe(async client => {
-              log.state.final = await inventory(client);
-              log.state.historyAfter = await inventory(client, plannedOwned);
-            });
-            log.state.diagnostics!.push({ kind: "d1-failure-inventory",
-              historicalIntegrity: sameInventory(log.state.baseline, log.state.historyAfter!),
+            if (!log.state.final || !log.state.historyAfter)
+              await observe(async (client) => {
+                log.state.final = await inventory(client);
+                log.state.historyAfter = await inventory(client, plannedOwned);
+              });
+            log.state.diagnostics!.push({
+              kind: "d1-failure-inventory",
+              historicalIntegrity: sameInventory(
+                log.state.baseline,
+                log.state.historyAfter!,
+              ),
             });
           } catch {
-            log.state.diagnostics!.push({ kind: "d1-failure", stage: "failure-inventory" });
+            log.state.diagnostics!.push({
+              kind: "d1-failure",
+              stage: "failure-inventory",
+            });
           }
         }
 

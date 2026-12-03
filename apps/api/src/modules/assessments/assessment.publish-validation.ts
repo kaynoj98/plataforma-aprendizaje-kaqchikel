@@ -140,7 +140,11 @@ function isValidDate(value: Date | null): boolean {
 }
 
 function isValidStoredText(value: string, maxLength: number): boolean {
-  return value.length <= maxLength && !/[\u0000\uD800-\uDFFF]/u.test(value);
+  return (
+    value.length <= maxLength &&
+    !value.includes("\u0000") &&
+    !/[\uD800-\uDFFF]/u.test(value)
+  );
 }
 
 export function validatePublicationContent(

@@ -1,4 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  beforeAll,
+  beforeEach,
+  afterEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { publishAssessmentSchema } from "../src/modules/assessments/assessment.publish-schema.js";
 import { AppError } from "../src/errors/app-error.js";
 import type { PublicationCandidate } from "../src/modules/assessments/assessment.publish-validation.js";
@@ -54,6 +62,46 @@ vi.mock("../src/modules/assessments/assessment.repository.js", () => ({
   readPublicationCandidate: mocks.readCandidate,
 }));
 
+// D2.6: protección de las pruebas históricas simuladas.
+
+const connectionGuard = vi.hoisted(() => ({
+  attempts: 0,
+}));
+
+vi.mock("@prisma/adapter-pg", () => {
+  connectionGuard.attempts += 1;
+
+  throw new Error(
+    "TEST_ISOLATION_VIOLATION: " + "El adaptador PostgreSQL no está permitido.",
+  );
+});
+
+vi.mock("pg", () => {
+  connectionGuard.attempts += 1;
+
+  throw new Error(
+    "TEST_ISOLATION_VIOLATION: " +
+      "El acceso directo a PostgreSQL no está permitido.",
+  );
+});
+
+afterEach(() => {
+  expect(connectionGuard.attempts).toBe(0);
+});
+
+beforeAll(async () => {
+  const { prisma } = await import("../src/lib/prisma.js");
+
+  if (
+    !vi.isMockFunction(prisma.$transaction) ||
+    prisma.$transaction !== mocks.transaction
+  ) {
+    throw new Error(
+      "TEST_ISOLATION_VIOLATION: " + "Prisma no está correctamente simulado.",
+    );
+  }
+});
+
 describe("official assessment publication schema", () => {
   it.each([1, 5, 2147483646])("accepts revision %s", (expectedRevision) => {
     const result = publishAssessmentSchema.parse({
@@ -99,17 +147,11 @@ describe("official assessment publication schema", () => {
 });
 
 const assessmentId = "11111111-1111-4111-8111-111111111111";
-
 const actorId = "22222222-2222-4222-8222-222222222222";
-
 const draftId = "33333333-3333-4333-8333-333333333333";
-
 const previousVersionId = "44444444-4444-4444-8444-444444444444";
-
 const questionId = "55555555-5555-4555-8555-555555555555";
-
 const correctOptionId = "66666666-6666-4666-8666-666666666666";
-
 const incorrectOptionId = "77777777-7777-4777-8777-777777777777";
 
 const input = {
