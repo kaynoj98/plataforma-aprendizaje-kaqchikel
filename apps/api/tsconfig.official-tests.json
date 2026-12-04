@@ -63,7 +63,11 @@
     "tests/official-publication-credential-plan.test.ts",
     "tests/official-publication-credential-finalization.test.ts",
     "tests/official-publication-credential-evidence.test.ts",
-    "tests/official-publication-consumer.test.ts"
+    "tests/official-publication-consumer.test.ts",
+    "tests/official-attempt/**/*.ts",
+    "tests/official-attempt-infrastructure.test.ts",
+    "vitest.official-attempt.config.ts",
+    "tests/official-attempt-execution.test.ts"
   ],
   "exclude": ["node_modules", "dist"]
 }

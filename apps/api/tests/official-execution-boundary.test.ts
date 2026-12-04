@@ -248,3 +248,26 @@ describe("F - Composición del límite seguro y limpieza", () => {
     },
   );
 });
+
+it("sanitiza excepciones internas de D2", async () => {
+  const error = await withOfficialExecutionBoundary(
+    "D2",
+
+    async () => {
+      throw new Error("SYNTHETIC_PRIVATE_D2_DATABASE_FAILURE");
+    },
+  ).catch((error: unknown) => error);
+
+  expect(error).toBeInstanceOf(Error);
+
+  expect(error).toHaveProperty(
+    "message",
+    "OFFICIAL_D2_EXECUTION_FAILED_REVIEW_STATE_NO_RETRY",
+  );
+
+  expect(error).not.toHaveProperty("cause");
+
+  expect(error).not.toHaveProperty("errors");
+
+  expect(String(error)).not.toContain("SYNTHETIC_PRIVATE_D2_DATABASE_FAILURE");
+});
