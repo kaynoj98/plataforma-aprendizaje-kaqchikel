@@ -3,9 +3,9 @@
 import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-
 import {
   BookOpen,
+  ClipboardList,
   GraduationCap,
   Languages,
   LayoutDashboard,
@@ -13,9 +13,7 @@ import {
   Users,
   Volume2,
 } from "lucide-react";
-
 import { cn } from "@/lib/utils";
-
 import {
   Sheet,
   SheetContent,
@@ -43,8 +41,24 @@ const navigation = [
     icon: GraduationCap,
     enabled: true,
   },
-  { name: "Contenidos académicos", href: "/admin/contenidos", icon: BookOpen, enabled: true },
-  { name: "Inscripciones y progreso", href: "/admin/inscripciones", icon: Users, enabled: true },
+  {
+    name: "Contenidos académicos",
+    href: "/admin/contenidos",
+    icon: BookOpen,
+    enabled: true,
+  },
+  {
+    name: "Evaluaciones",
+    href: "/admin/evaluaciones",
+    icon: ClipboardList,
+    enabled: true,
+  },
+  {
+    name: "Inscripciones y progreso",
+    href: "/admin/inscripciones",
+    icon: Users,
+    enabled: true,
+  },
   {
     name: "Vocabulario",
     href: "/admin/vocabulario",
