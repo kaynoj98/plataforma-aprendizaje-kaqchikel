@@ -1,18 +1,14 @@
 import Link from "next/link";
-
 import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
   AlertCircle,
+  Plus,
 } from "lucide-react";
-
 import { Button } from "@/components/ui/button";
-
 import { listAdminAssessments } from "@/lib/admin-assessments";
-
 import type { AssessmentStatus } from "@/lib/admin-assessments";
-
 import { AssessmentTable } from "./assessment-table";
 
 type AssessmentDirectoryProps = {
@@ -92,6 +88,27 @@ export async function AssessmentDirectory({
 
   return (
     <div className="space-y-5">
+      {/* Acciones administrativas */}
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-1">
+          <h2 className="text-lg font-semibold">Evaluaciones del curso</h2>
+
+          <p className="text-sm text-muted-foreground">
+            Administra las evaluaciones oficiales.
+          </p>
+        </div>
+
+        <Button asChild>
+          <Link
+            href={`/admin/evaluaciones/nueva?courseId=${courseId}&page=${coursePage}`}
+          >
+            <Plus className="size-4" />
+            Nueva evaluación
+          </Link>
+        </Button>
+      </div>
+
       {/* Resumen del filtro actual */}
 
       <div
